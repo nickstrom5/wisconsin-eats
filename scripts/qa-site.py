@@ -5,7 +5,10 @@ Static checks, every HTML file (fast, no browser):
   <meta> before any inline block whose hashes match exactly this page's inline <script>/<style> blocks; the referrer <meta>; no
   inline style or event attributes, no HTML comments; JSON-LD that parses, has no raw "<", and no ratings or reviews; no data:
   favicon; only http(s), mailto, tel (digits and +) or same-site links, and every same-site link and #anchor resolves; no
-  "all/every" overclaims; each page type is there (guides, Lent, cities hub, cities, regions, place pages, about); place pages have
+  "all/every" overclaims; one app, Eats Ranked: no page presents a Wisconsin-only app (no early-access button, Smart App Banner tag or
+  placeholder, MobileApplication JSON-LD, state-app screenshots or App Store link), the word "app" is read only in "web app", "Eats
+  Ranked app", "one free app" and "App Store", iPhone and iPad only beside Eats Ranked, every page links https://eatsranked.com/#app,
+  and the app is "coming soon to the App Store" until APP_LIVE is set in scripts/make-site.py; each page type is there (guides, Lent, cities hub, cities, regions, place pages, about); place pages have
   Restaurant markup with geo and a #p= link that the web app can open; 404 has no canonical or og:url; sitemap and files agree.
 
 Browser checks (headless Chrome via Python Playwright, 375 and 1280 px wide), every sitemap page (place pages: all at 375 px):
@@ -103,6 +106,20 @@ OTHER_APPS = re.compile(r"\b(?:(?:florida|california|washington|colorado|connect
                         r"(?:fl|ca|wa|co|ct|me|id|ny|chi)-eats|chicago-restaurants-ranked|(?:florida|california|washington|colorado|connecticut|maine|idaho|new-york)-eats)\b", re.I)
 OTHER_STATES_CODE = re.compile(r"\b(florida|california|washington|colorado|connecticut|maine|idaho|new york|illinois|chicago)\b|\b(fl|ca|wa|co|ct|me|id|ny)eats-|\b(cae|wae|fleats|coeats|ideats|nye|ce)-(saved|guide|jur)\b", re.I)
 OLD_EMAIL = "work-with-nick@gmail.com"     # replaced by the eatsranked.com address (Nick, 2026-10-12); must not come back
+# Nick, 2026-11-14: one app, Eats Ranked, carries the state guides; no state has an app of its own. This site is the guide on the web
+# and points to the hub's app section. Three rules, all checked on every page:
+# - OLD_APP: what a page that still presents a Wisconsin-only app carries, anywhere in its source (markup, meta, JSON-LD, scripts)
+# - the word "app" is read only in APP_OK's phrases, and "iPhone"/"iPad" only in a sentence that names Eats Ranked (visible text,
+#   meta and alt text, JSON-LD; the web app's own code comments aside). "Their own apps" is the custard page on the chains.
+# - NOT_YET: until the app is on the App Store (the copy then says "free on the App Store"), no page says it can be had
+APP_URL = "https://eatsranked.com/#app"
+APP_PRIVACY_URL = "https://eatsranked.com/privacy.html"
+OLD_APP = re.compile(r"apple-itunes-app|MobileApplication|APP_STORE_URL|store-btn|store-badge|apps\.apple\.com|/img/screen-|TestFlight"
+                     r"|early(?:%20|\s)+access|iPhone app|Wisconsin Eats: Restaurants|restaurant apps state by state|App Store release", re.I)
+APP_OK = re.compile(r"\bweb app\b|\bEats Ranked app\b|\bone free app\b|\bApp Store\b|\btheir own apps\b")
+APP_WORD = re.compile(r"\bapps?\b", re.I)
+DEVICE = re.compile(r"\biPhones?\b|\biPads?\b")
+NOT_YET = re.compile(r"\b(?:download|get|install)\b[^.!?]{0,40}\b(?:Eats Ranked|App Store)\b|\b(?:available|out now|live) (?:on|in) the App Store\b", re.I)
 _ids = {}
 
 
@@ -120,6 +137,37 @@ def walk_keys(x):
     elif isinstance(x, list):
         for v in x:
             yield from walk_keys(v)
+
+
+def readable(text):
+    """What a reader, a search engine or a link preview takes from a page: its visible text, the text in content=, alt=, title= and
+    aria-label= attributes, and its JSON-LD. Executable scripts and styles are left out."""
+    lds = re.findall(r'<script type="application/ld\+json">(.*?)</script>', text, re.S)
+    body = re.sub(r"<script\b.*?</script>|<style\b.*?</style>", " ", text, flags=re.S)
+    attrs = re.findall(r'\s(?:content|alt|title|aria-label)="([^"]*)"', body)
+    plain = re.sub(r"<[^>]+>", " ", body)
+    out = "\n".join([plain] + attrs + [x.encode().decode("unicode_escape", "replace") if "\\u" in x else x for x in lds])
+    return re.sub(r"[ \t]+", " ", html.unescape(out).replace("\u2019", "'"))
+
+
+def one_app_checks(where, text):
+    """The one-app rule for a page (see OLD_APP above)."""
+    for m in OLD_APP.finditer(html.unescape(text)):
+        bad(f"{where}: still presents a Wisconsin-only app ({m.group(0)!r} in the page source)")
+    r = readable(text)
+    for m in APP_WORD.finditer(APP_OK.sub(lambda k: "#" * len(k.group(0)), r)):
+        bad(f"{where}: says 'app' outside 'web app', 'Eats Ranked app', 'one free app' and 'App Store': …{r[max(0, m.start() - 50):m.end() + 30].strip()!r}…")
+    sents = re.split(r"(?<=[.!?])\s+|\n", r)
+    for sent in sents:
+        if DEVICE.search(sent) and "Eats Ranked" not in sent:
+            bad(f"{where}: names iPhone or iPad without naming Eats Ranked: {sent.strip()[:120]!r}")
+        if "App Store" in sent and not re.search(r"coming soon to the App Store|free on the App Store", sent):
+            bad(f"{where}: names the App Store without 'coming soon to' (or, once live, 'free on'): {sent.strip()[:120]!r}")
+    if f'href="{APP_URL}"' not in text:
+        bad(f"{where}: no link to the Eats Ranked app's section on the hub ({APP_URL})")
+    if "free on the App Store" not in r:
+        for m in NOT_YET.finditer(r):
+            bad(f"{where}: says the app can be had before it is on the App Store: {m.group(0)!r}")
 
 
 def static_checks(core_ids):
@@ -182,12 +230,9 @@ def static_checks(core_ids):
             bad(f"{where}: inline style attribute (blocked by the CSP)")
         if re.search(r"<[a-zA-Z][^>]*\son[a-z]+=", s):
             bad(f"{where}: inline event handler (blocked by the CSP)")
-        # the one comment allowed: the SEO spec's Smart App Banner placeholder, until the app is live (then the real <meta>)
-        banner = re.findall(r'<!-- <meta name="apple-itunes-app" content="app-id=\d+"> [^<>]*-->\n', s)
-        if len(banner) + len(re.findall(r'<meta name="apple-itunes-app" content="app-id=\d+">\n', s)) != 1:
-            bad(f"{where}: no apple-itunes-app banner meta or its commented placeholder in <head>")
-        if "<!--" in s.replace(banner[0] if banner else "\0", ""):
+        if "<!--" in s:     # no comment at all: the Smart App Banner placeholder went with the Wisconsin-only app (2026-11-17)
             bad(f"{where}: HTML comment left in the output")
+        one_app_checks(where, s)
         for code in re.findall(r"<script>(.*?)</script>", s, re.S) + re.findall(r"<!--(.*?)-->", s, re.S):
             if OTHER_STATES_CODE.search(code):
                 bad(f"{where}: page code or a comment names another state: {OTHER_STATES_CODE.search(code).group(0)!r}")
@@ -302,8 +347,11 @@ def privacy_storage_checks():
     for k in keys:
         if f"<code>{prefix.group(1) if prefix else ''}{k}</code>" not in priv:
             bad(f"privacy.html: doesn't name the web app's localStorage key {(prefix.group(1) if prefix else '') + k}")
-    if re.search(r"privacy label is", priv) and "apps.apple.com" not in open(os.path.join(DOCS, "index.html")).read():
-        bad("privacy.html: states the App Store privacy label as if the app were live, but no page links to the App Store")
+    # the policy covers this website and sends the app's questions to the app's own policy on the hub
+    if f'href="{APP_PRIVACY_URL}"' not in priv:
+        bad(f"privacy.html: no link to the Eats Ranked app's privacy policy ({APP_PRIVACY_URL})")
+    if "this website doesn't track you" not in html.unescape(priv).replace("\u2019", "'"):
+        bad("privacy.html: doesn't say this website doesn't track you")
 
 
 def website_link_checks(files):

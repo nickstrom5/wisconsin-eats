@@ -20,7 +20,6 @@ import math
 import os
 import re
 import shutil
-import struct
 import unicodedata
 from collections import Counter, defaultdict
 from urllib.parse import quote, urlsplit
@@ -49,25 +48,27 @@ BUILD = datetime.date.fromisoformat(BUILD_DATE)
 HAND_CHECKED = "September 2026"
 SITE_LAUNCHED = "2026-09-26"    # the guides and city pages first went up (Article datePublished)
 PAGES_ADDED = "2026-10-07"      # place, region, Lent, about and cities-hub pages first went up
-POLICY_UPDATED = "2026-10-12"   # when the privacy policy or terms text last changed: edit this whenever you edit them (10-12: new contact address)
-PRIVACY_UPDATED = "2026-10-26"   # the privacy policy alone: the app's data updates (OTA-DATA.md)
+POLICY_UPDATED = "2026-11-17"   # when the privacy policy or terms text last changed: edit this whenever you edit them (11-17: one app, Eats Ranked)
+PRIVACY_UPDATED = "2026-11-17"  # the privacy policy alone (11-17: the app is Eats Ranked, with its own policy on the hub)
+SITE_REV = "2026-11-17"         # the last change to this generator's own copy: bump it when you change the words (sitemap lastmod, dateModified)
 
-# The App Store listing. None until the app is live. When it is: set APP_STORE_URL (https://apps.apple.com/app/id6816947017),
-# and put Apple's official "Download on the App Store" badge artwork at docs/img/app-store-badge.svg first (from Apple's
-# marketing resources; never redraw it). Every page then links the badge, gets the Smart App Banner meta tag, and the
-# MobileApplication JSON-LD gets installUrl/sameAs. The build fails if the badge file is missing.
-APP_STORE_URL = None
-APP_ID = "6816947017"
-APP_STORE_BADGE = "/img/app-store-badge.svg"
-if APP_STORE_URL:
-    assert os.path.exists(DOCS + APP_STORE_BADGE), f"add Apple's official badge artwork at docs{APP_STORE_BADGE} before setting APP_STORE_URL"
+# The app. This site is the Wisconsin guide on the web. On iPhone and iPad the same guide is inside Eats Ranked, the one app that
+# carries the state guides; there is no Wisconsin-only app. Pages link the hub's app section, which shows the App Store badge once
+# there is one, so nothing here links the App Store or needs Apple's artwork. Until Eats Ranked is approved the copy says
+# "coming soon"; on the day it is, set APP_LIVE = True and rebuild. Never "download" or "get" before then.
+APP_URL = "https://eatsranked.com/#app"
+APP_PRIVACY_URL = "https://eatsranked.com/privacy.html"
+APP_LIVE = False
+APP_WHEN = "free on the App Store" if APP_LIVE else "coming soon to the App Store"
+APP_LINK = f'<a href="{APP_URL}" rel="noopener">Eats Ranked for iPhone and iPad</a>'
+APP_NOTE = f"Free website. Also in {APP_LINK}, {APP_WHEN}."      # the line under a page's opening paragraph
 
 CITIES, CUISINES = D["cities"], D["cuisines"]
 SUPPER, FISHFRY, CURDS, CUSTARD, BOIL = 1, 2, 4, 8, 16
 
 
 def modified(published):
-    return max(BUILD_DATE, published)
+    return max(BUILD_DATE, published, SITE_REV)
 
 
 def long_date(d):
@@ -276,12 +277,6 @@ def oldest_of(ps):
     return join_and([f"{link(p)} in {e(p.city)}" for p in top]), y, len(top)
 
 
-def png_size(path):
-    with open(path, "rb") as f:
-        head = f.read(24)
-    return struct.unpack(">II", head[16:24])
-
-
 def cheese_svg(size=None, rx=12):
     """The brand mark, a wedge of cheese on green: the same geometry as scripts/make-brand.swift, in a 64-unit box."""
     s, x, y, w = 64.0, 64 * .15, 64 * .26, 64 * .70
@@ -350,7 +345,6 @@ CSS = """
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 44px; background: var(--gold); color: var(--on-gold); font-weight: 700; padding: 13px 20px; border-radius: 14px; text-decoration: none; font-size: 17px; line-height: 1.2; }
   .btn svg { width: 22px; height: 22px; }
   .btn-ghost { background: transparent; color: var(--green); border: 2px solid var(--green); }
-  .store-badge { display: inline-flex; min-height: 44px; align-items: center; }
   .pill { font-size: 14px; color: var(--muted); }
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 28px 0 0; padding: 0; list-style: none; }
   .stats li { background: var(--surface); border: 1px solid var(--rule); border-radius: 14px; padding: 14px; }
@@ -360,10 +354,6 @@ CSS = """
   .step { display: flex; gap: 14px; background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 18px; }
   .step .n { flex: 0 0 32px; height: 32px; border-radius: 50%; background: var(--gold); color: var(--on-gold); font-weight: 800; display: grid; place-items: center; }
   .step p { margin: 4px 0 0; color: var(--ink2); }
-  .shots { display: flex; gap: 14px; overflow-x: auto; margin: 0 -20px; padding: 4px 20px 14px; scroll-snap-type: x proximity; list-style: none; }
-  .shots li { flex: 0 0 auto; width: 210px; scroll-snap-align: start; }
-  .shots img { display: block; width: 210px; height: auto; border-radius: 24px; border: 1px solid var(--rule); background: var(--surface2); }
-  .shots p { font-size: 14px; color: var(--muted); margin: 8px 2px 0; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .card { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius); padding: 18px; }
   .card p { margin: 6px 0 0; color: var(--ink2); }
@@ -452,7 +442,7 @@ BASE_LD = {"@context": "https://schema.org", "@graph": [
      "parentOrganization": {"@type": "Organization", "@id": "https://eatsranked.com/#organization", "name": "Eats Ranked",
                             "url": "https://eatsranked.com/"}},
     {"@type": "Person", "@id": PERSON_ID, "name": AUTHOR, "url": "https://work-with-nick.com/"},
-    {"@type": "WebSite", "@id": SITE_ID, "name": BRAND, "alternateName": ["WI Eats", "Wisconsin Eats app"], "url": f"{DOMAIN}/",
+    {"@type": "WebSite", "@id": SITE_ID, "name": BRAND, "alternateName": ["WI Eats"], "url": f"{DOMAIN}/",
      "inLanguage": "en", "publisher": {"@id": ORG_ID}}]}
 
 
@@ -471,19 +461,8 @@ def crumbs(trail):
     return f'<nav class="crumbs" aria-label="Breadcrumb"><ol>{items}</ol></nav>', ld
 
 
-STORE_NOTE = "No charge, on iPhone and iPad." if APP_STORE_URL else "No charge, on iPhone and iPad. App Store release pending."
-
-
-def store_button(label="Ask for early access"):   # "Get" read as a promise (Nick, 2026-10-13)
-    if APP_STORE_URL:   # Apple's own badge artwork, unaltered (see APP_STORE_URL above)
-        return (f'<a class="store-badge" href="{e(APP_STORE_URL)}" rel="noopener">'
-                f'<img src="{APP_STORE_BADGE}" alt="Download on the App Store" width="120" height="40"></a>')
-    return (f'<a class="btn store-btn" href="mailto:{EMAIL}?subject=Wisconsin%20Eats%20early%20access&amp;body=I%27d%20like%20early%20access%20to%20Wisconsin%20Eats.">'
-            f'<span>{label}</span></a>')   # no Apple logo: Apple allows it only in its own badge artwork
-
-
 def cta(extra=""):
-    return f'<div class="cta-row">{store_button()}{extra}<span class="pill">{STORE_NOTE}</span></div>'
+    return f'<div class="cta-row">{extra}<span class="pill">{APP_NOTE}</span></div>'
 
 
 def sha(s):
@@ -522,9 +501,6 @@ def page(path, title, desc, body, lds=(), robots="index,follow,max-image-preview
     ld = "\n".join(jsonld(x) for x in (BASE_LD, *lds))
     where = "" if is404 else f'<link rel="canonical" href="{url}">\n'
     og_url = "" if is404 else f'<meta property="og:url" content="{url}">\n'
-    # Smart App Banner: live once the app is (APP_STORE_URL); until then the SEO spec's commented placeholder, with the real app id
-    banner = (f'<meta name="apple-itunes-app" content="app-id={APP_ID}">\n' if APP_STORE_URL else
-              f'<!-- <meta name="apple-itunes-app" content="app-id={APP_ID}"> goes live with the app: set APP_STORE_URL in scripts/make-site.py -->\n')
     doc = f"""<!DOCTYPE html>
 <html lang="en" data-base="{BASE}">
 <head>
@@ -536,7 +512,7 @@ def page(path, title, desc, body, lds=(), robots="index,follow,max-image-preview
 <meta name="description" content="{e(desc)}">
 {where}<meta name="robots" content="{robots}">
 <meta name="theme-color" content="#203731">
-{banner}<meta property="og:title" content="{e(title)}">
+<meta property="og:title" content="{e(title)}">
 <meta property="og:description" content="{e(desc)}">
 {og_url}<meta property="og:type" content="{'website' if path == 'index.html' else 'article'}">
 <meta property="og:site_name" content="{BRAND}">
@@ -575,7 +551,7 @@ def page(path, title, desc, body, lds=(), robots="index,follow,max-image-preview
 {body}
   <footer>
     <nav aria-label="Footer">
-      <a href="/">{BRAND} app</a>
+      <a href="/">{BRAND} home</a>
       <a href="/explore/">Search Wisconsin restaurants</a>
       <a href="/wisconsin-fish-fry.html">Fish fry guide</a>
       <a href="/wisconsin-lent-fish-fry.html">Lent fish fry</a>
@@ -583,12 +559,13 @@ def page(path, title, desc, body, lds=(), robots="index,follow,max-image-preview
       <a href="/wisconsin-frozen-custard.html">Frozen custard</a>
       <a href="/cities/">Cities and regions</a>
       <a href="/about.html">About and sources</a>
+      <a href="{APP_URL}" rel="noopener">Eats Ranked app</a>
       <a href="/privacy.html">Privacy</a>
       <a href="/terms.html">Terms</a>
       <a href="mailto:{EMAIL}">Email us</a>
     </nav>
     <p>Place data: hand-checked research by {BRAND} (checked {HAND_CHECKED}); Overture Maps Foundation places data (CDLA Permissive 2.0), including data from Foursquare (Apache 2.0) and AllThePlaces (CC0 1.0); © OpenStreetMap contributors (ODbL); City of Milwaukee Open Data; Public Health Madison &amp; Dane County. Restaurant data as of {long_date(BUILD_DATE)}. Not affiliated with or endorsed by any restaurant, team, chain or government agency. James Beard Foundation and James Beard Award are trademarks of the James Beard Foundation. Places open and close, so check before you go.</p>
-    <p>© {BUILD.year} {BRAND}, an independent app by <a href="https://work-with-nick.com/" rel="author">{AUTHOR}</a>. Part of <a href="https://eatsranked.com/">Eats Ranked</a>, restaurant apps state by state.</p>
+    <p>© {BUILD.year} {BRAND}, an independent guide by <a href="https://work-with-nick.com/" rel="author">{AUTHOR}</a>. Part of <a href="https://eatsranked.com/">Eats Ranked</a>, free restaurant guides state by state.</p>
   </footer>
 </div>
 {after}</body>
@@ -844,9 +821,14 @@ written = []
 open(f"{DOCS}/favicon.svg", "w").write(cheese_svg() + "\n")
 Image.open(f"{DOCS}/brand/icon-1024.png").convert("RGBA").save(f"{DOCS}/favicon.ico", sizes=[(16, 16), (32, 32), (48, 48)])
 os.makedirs(f"{DOCS}/licenses", exist_ok=True)
-for f in ("Apache-2.0", "CDLA-Permissive-2.0", "Foursquare-NOTICE"):
+for f in ("Apache-2.0", "CDLA-Permissive-2.0"):
     shutil.copyfile(f"{ROOT}/WisconsinEats/Resources/Licenses/{f}.txt", f"{DOCS}/licenses/{f}.txt")
-FOURSQUARE_NOTICE = open(f"{ROOT}/WisconsinEats/Resources/Licenses/Foursquare-NOTICE.txt").read().strip()
+# Foursquare's notice, word for word, with this site's own notice of changes as its last line (the bundled copy says "this app")
+_notice = open(f"{ROOT}/WisconsinEats/Resources/Licenses/Foursquare-NOTICE.txt").read()
+assert _notice.count("reformatted it for this app (2026).") == 1, "the Foursquare notice's last line changed: update the site's wording here"
+_notice = _notice.replace("reformatted it for this app (2026).", "reformatted it for this website (2026).")
+open(f"{DOCS}/licenses/Foursquare-NOTICE.txt", "w").write(_notice)
+FOURSQUARE_NOTICE = _notice.strip()
 
 
 # ---------------------------------------------------------------- fish fry guide
@@ -877,7 +859,7 @@ body = f"""{nav}
     <h2>What the {len(FISH)} fish fries serve</h2>
     <p>{N_FISH_KNOWN} of the {len(FISH)} list the fish they serve. Counting each fish once per place, the most common are {e(fish_line)}. {NOT_ONLY_FRIDAY} serve their fish fry on days other than Friday too; those days are listed with each place.</p>
     <p>Each place earned its spot with a 2025 or 2026 source, such as its own menu page, a dated post on its website, a local news story or its Travel Wisconsin listing. A tavern with no current source, a dead website, or a fish fry mentioned only in passing didn't make it. No review-site scores went into the list, and it is grouped by region and town rather than ranked. Fish fry days shift, in Lent especially, so call before you drive. Our sources are on the <a href="/about.html">about {BRAND}</a> page.</p>
-    <p>On your phone, the {BRAND} app puts the nearest fish fry at the top and opens Apple Maps' place card for tonight's hours, photos and directions. After a supper club instead? Try the <a href="/wisconsin-supper-clubs.html">Wisconsin supper club guide</a>; for dessert, the <a href="/wisconsin-frozen-custard.html">frozen custard guide</a>.</p>
+    <p>In the <a href="/explore/">web search</a>, Near me puts the nearest fish fry at the top, and each place links to Apple Maps for tonight's hours, photos and directions. After a supper club instead? Try the <a href="/wisconsin-supper-clubs.html">Wisconsin supper club guide</a>; for dessert, the <a href="/wisconsin-frozen-custard.html">frozen custard guide</a>.</p>
     <h2>Jump to a region</h2>
     {toc}
     <p class="fine">City pages: {", ".join(f'<a href="{city_url(c)}">{e(c)}</a>' for c in CITY_PAGES)}. Region pages: {", ".join(f'<a href="/regions/{k}.html">{e(v[0])}</a>' for k, v in REGION_PAGES.items())}.</p>
@@ -923,7 +905,7 @@ body = f"""{nav}
     <h2>The {len(SUP)} in numbers</h2>
     <p>{sup_fish} of the {len(SUP)} supper clubs also serve a Friday fish fry. {len(sup_old)} have a founding year we could verify, and {sup_pre1950} of those opened before 1950. The oldest on the list: {oldest_line}.</p>
     <p>To get on this list, a supper club needed a 2025 or 2026 source, such as its own site with a current menu or hours, a dated news story, or its Travel Wisconsin listing. Clubs we could trace only to an old website, a parked domain or a Facebook page that needs a login stayed off, even though some of them may still be open. No review-site scores went into it; the clubs are grouped by region and town, not ranked. Our sources are on the <a href="/about.html">about {BRAND}</a> page.</p>
-    <p>The {BRAND} app sorts these clubs by how far they are from you and opens Apple Maps' card for current hours and photos. Most supper clubs serve dinner only, and many take a night or two off each week, so a call ahead saves a wasted drive. Friday plans? The <a href="/wisconsin-fish-fry.html">Wisconsin fish fry guide</a> has those.</p>
+    <p>The <a href="/explore/">web search</a> sorts these clubs by how far they are from you, and each one links to Apple Maps for current hours and photos. Most supper clubs serve dinner only, and many take a night or two off each week, so a call ahead saves a wasted drive. Friday plans? The <a href="/wisconsin-fish-fry.html">Wisconsin fish fry guide</a> has those.</p>
     <h2>Jump to a region</h2>
     {toc}
     <p class="fine">City pages: {", ".join(f'<a href="{city_url(c)}">{e(c)}</a>' for c in CITY_PAGES)}. Region pages: {", ".join(f'<a href="/regions/{k}.html">{e(v[0])}</a>' for k, v in REGION_PAGES.items())}.</p>
@@ -950,7 +932,7 @@ L = Lister()
 cust_old = sorted([p for p in CUST if p.founded], key=lambda p: (p.founded, p.name.lower()))
 title = fit([f"Wisconsin Frozen Custard Stands: {len(CUST)} Places | {BRAND}", f"Wisconsin Frozen Custard: {len(CUST)} Local Stands | {BRAND}",
              f"Wisconsin Frozen Custard Stands: {len(CUST)} Local Places"], 50, 60)
-desc = fit([f"{len(CUST)} local frozen custard stands in Wisconsin, not the big chains, checked open in {HAND_CHECKED} and listed by region and town. Free app for iPhone and iPad.",
+desc = fit([f"{len(CUST)} local frozen custard stands in Wisconsin, not the big chains, checked open in {HAND_CHECKED} and listed by region and town. Free on the web, with no ads.",
             f"{len(CUST)} independent Wisconsin frozen custard stands, checked open in {HAND_CHECKED} and listed by region and town, without the big chains. Free, no ads."], 140, 160)
 toc, secs = region_sections(CUST, "custard stand", L)
 cust_old_line = "; ".join(f'<a href="{place_url(p)}">{e(p.name)}</a> in {e(p.city)} ({p.founded})' for p in cust_old[:4])
@@ -969,7 +951,7 @@ body = f"""{nav}
     <p>Frozen custard is ice cream made with egg yolk and churned slowly with little air, so it comes out dense and is served fresh, often with a flavor of the day. It is a Milwaukee-area tradition, and many stands around the state post a flavor calendar. Soft-serve and hard ice cream shops are not on this list unless they make custard.</p>
     <p>{len(cust_old)} of the {len(CUST)} stands have a founding year we could verify. The oldest: {cust_old_line}.</p>
     <p>Each stand here was checked open against a 2025 or 2026 source, such as its own flavor calendar or menu, or a dated news story. Soft-serve shops that don't make custard aren't included, and neither are chains with five or more Wisconsin locations. Plenty of stands shut for the winter, so look up the hours first. Our sources are on the <a href="/about.html">about {BRAND}</a> page.</p>
-    <p>The {BRAND} app lists the stands nearest you first and links each one to Apple Maps for today's hours. A cone goes well after a <a href="/wisconsin-fish-fry.html">Friday fish fry</a> or a <a href="/wisconsin-supper-clubs.html">supper club</a> dinner.</p>
+    <p>The <a href="/explore/">web search</a> lists the stands nearest you first and links each one to Apple Maps for today's hours. A cone goes well after a <a href="/wisconsin-fish-fry.html">Friday fish fry</a> or a <a href="/wisconsin-supper-clubs.html">supper club</a> dinner.</p>
     <h2>Jump to a region</h2>
     {toc}
   </section>
@@ -1121,7 +1103,7 @@ for c in CITY_PAGES:
   <section class="hero">
     <p class="kicker">{BRAND} · {e(c)}, Wisconsin</p>
     <h1>{e(c)} fish fries, supper clubs &amp; restaurants</h1>
-    <p class="lede">{join_and(counts)} in {e(c)} and the towns closest to it, each checked open in {HAND_CHECKED}. The {BRAND} app lists {n_town:,} restaurants, cafés, taverns and bakeries in {e(c)} and sorts them by distance from you.</p>
+    <p class="lede">{join_and(counts)} in {e(c)} and the towns closest to it, each checked open in {HAND_CHECKED}. {BRAND} lists {n_town:,} restaurants, cafés, taverns and bakeries in {e(c)}, and the <a href="/explore/">web search</a> sorts them by distance from you.</p>
     {cta()}
   </section>
   <section id="at-a-glance">
@@ -1411,8 +1393,8 @@ for p in CHECKED_PLACES:
   </section>
   <section id="app" class="final">
     <h2>Save it for Friday</h2>
-    <p class="sub">The free {BRAND} app has {e(p.name)} and {N_REST - 1:,} other Wisconsin places, sorted by distance from you, with Apple Maps' live hours and photos.</p>
-    {cta()}
+    <p class="sub">The web search has {e(p.name)} and {N_REST - 1:,} other Wisconsin places, nearest first once you share your location, and keeps the ones you save. The same guide is in {APP_LINK}, {APP_WHEN}.</p>
+    <div class="cta-row"><a class="btn" href="/explore/#p={p.id}">Open in the web search</a></div>
   </section>
   </main>"""
     ld = restaurant_ld(p, url)
@@ -1548,10 +1530,10 @@ body = f"""{nav}
   <section class="ex-hero">
     <p class="kicker">{BRAND} · web app</p>
     <h1>Wisconsin restaurant search and map</h1>
-    <p class="sub">The app's data in your browser: {N_REST:,} Wisconsin restaurants, cafés, taverns and bakeries, including the {len(FISH)} Friday fish fries, {len(SUP)} supper clubs and {len(CUST)} custard stands we checked by hand. What you save stays in this browser; nothing is sent to us.</p>
+    <p class="sub">In your browser: {N_REST:,} Wisconsin restaurants, cafés, taverns and bakeries, including the {len(FISH)} Friday fish fries, {len(SUP)} supper clubs and {len(CUST)} custard stands we checked by hand. What you save stays in this browser; nothing is sent to us.</p>
   </section>
   <noscript><p>The search needs JavaScript. The guides work without it: <a href="/wisconsin-fish-fry.html">fish fry</a>, <a href="/wisconsin-supper-clubs.html">supper clubs</a>, <a href="/wisconsin-frozen-custard.html">frozen custard</a>, and <a href="/cities/">cities and regions</a>.</p></noscript>
-  <div id="ex-app">
+  <div id="ex-app"{' data-applive="1"' if APP_LIVE else ""}>
     <div class="ex-controls">
       <div class="ex-guides" role="group" aria-label="Guides">{guide_buttons}</div>
       <div class="ex-row1">
@@ -1592,59 +1574,36 @@ written.append(page("explore/index.html", title, desc, body, [webapp_ld, bc], ex
                     head_extra="<noscript><style>#ex-app{display:none}</style></noscript>\n", after=after))
 
 # ---------------------------------------------------------------- landing page
-shots = [("home", "Wisconsin Eats home screen: Friday Fish Fry, Supper Clubs, Frozen Custard, Wisconsin Icons, Oldest Places and Inspections guides, with a search box for restaurants statewide.", "The home screen: one card per guide."),
-         ("fishfry", "Friday Fish Fry list in Wisconsin Eats, sorted by distance from downtown Milwaukee, with the fish each place serves.", "Fish fries by distance, with the fish they serve."),
-         ("detail", "The Del-Bar supper club in Wisconsin Dells in Wisconsin Eats: address, a button for ratings, hours and photos in Apple Maps, and its history since 1943.", "A supper club's page, with its history."),
-         ("map", "Wisconsin Eats map of Wisconsin with clustered pins for fish fries.", "Fish fry pins across the state."),
-         ("icons", "Wisconsin Icons list in Wisconsin Eats: James Beard honorees and long-running institutions.", "Wisconsin Icons: James Beard honorees and old favorites.")]
-shot_html = []
-for name, alt, cap in shots:
-    png = f"{DOCS}/img/screen-{name}.png"
-    w, h = png_size(png) if os.path.exists(png) else (480, 1043)
-    # the screenshots sit well below the fold at every width, so all of them load lazily
-    shot_html.append(f'<li><picture><source srcset="/img/screen-{name}.webp" type="image/webp"><img src="/img/screen-{name}.png" alt="{e(alt)}" width="{w}" height="{h}" loading="lazy" decoding="async"></picture><p>{e(cap)}</p></li>')
-
 all_dated_checked = all(p.hc for p in REST if p.founded or p.ip is not None)
 north, door = region_stats["northwoods"], region_stats["door-county"]
 n_north_counties = len(REGION_PAGES["northwoods"][2].split())
-# Wisconsin's own questions first (Lent, the Northwoods and Door County, Dane County's inspections), then the app ones
+# Wisconsin's own questions first (Lent, the Northwoods and Door County, Dane County's inspections), then the general ones
 faq = [
     ("Is there a fish fry outside Lent?", f"Yes. The places in our fish fry guide serve a regular fish fry, not a Lent-only one (a few Northwoods spots are seasonal), and {NOT_ONLY_FRIDAY} of the {len(FISH)} fry on days besides Friday too. Church and Legion fries that run only in Lent aren't listed. Lent {LENT_YEAR} begins on Ash Wednesday, {long_date(ASH_WEDNESDAY)}."),
-    ("Does it cover the Northwoods and Door County?", f"Yes. The Northwoods page has {north[0]} hand-checked places across {n_north_counties} northern counties, and the Door County page has {door[0]}, fish boils included. Western and Central Wisconsin have their own pages, and the app's search works statewide."),
+    ("Does it cover the Northwoods and Door County?", f"Yes. The Northwoods page has {north[0]} hand-checked places across {n_north_counties} northern counties, and the Door County page has {door[0]}, fish boils included. Western and Central Wisconsin have their own pages, and the web search covers the whole state."),
     ("How were the fish fries and supper clubs checked?", f"By hand, in {HAND_CHECKED}. Each fish fry, supper club and custard stand on our lists had to turn up in a 2025 or 2026 source, such as its own menu page, a dated news story or its Travel Wisconsin listing. The other places among the {N_REST:,} come from Overture Maps' open place data and the City of Milwaukee and Dane County license lists."),
-    ("Do you rate the restaurants?", "Not with stars or reviews, and no list here is sorted by anyone's ratings. The one grade we give is the Dane County inspection summary, which is ours and not official. Open a place and Apple Maps' own card shows its ratings, hours, photos and directions, live from Apple."),
+    ("Do you rate the restaurants?", "Not with stars or reviews, and no list here is sorted by anyone's ratings. The one grade we give is the Dane County inspection summary, which is ours and not official. In the web search, each place links to Apple Maps for its ratings, hours, photos and directions, live from Apple."),
     ("Why do only Madison-area places have inspection grades?", "Public Health Madison & Dane County publishes its routine inspections as open data, so Dane County places get a grade from their results since January 2023, set on a curve. The grade is our own summary, not an official one. Other Wisconsin counties don't publish inspections in bulk."),
-    ("Does the app track where I go?", "No. If you allow location, your iPhone or iPad uses it to list the closest places first, and it never reaches us. Skip it and the guides, search and map work the same."),
+    ("Does it track where I go?", "No. If you share your location, Near me uses it inside your browser to list the closest places first, and it never reaches us. Skip it and the guides, search and map work the same."),
     ("A place on your list closed, or one is missing. Who do I tell?", f"Send the name and town to {EMAIL}; we correct the list in the next update."),
-    ("Is there an Android app?", f"Not for now: the app is for iPhone and iPad. On an Android phone, the web app at {CUSTOM_DOMAIN or DOMAIN}/explore/ has the same guides. Asking for Android at {EMAIL} helps move it up the list."),
+    ("Is Wisconsin in the Eats Ranked app?", f"Yes. Eats Ranked for iPhone and iPad is one free app with the state guides inside, Wisconsin among them, and it is {APP_WHEN}. On any phone or computer, the web app at {CUSTOM_DOMAIN or DOMAIN}/explore/ has the same guides."),
 ]
 faq_html = "".join(f"<details><summary>{e(q)}</summary><p>{e(a)}</p></details>" for q, a in faq)
 faq_ld = {"@context": "https://schema.org", "@type": "FAQPage", "@id": f"{DOMAIN}/#faq",
           "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faq]}
-app_node = {"@type": "MobileApplication", "@id": f"{DOMAIN}/#app", "name": "Wisconsin Eats: Restaurants",
-            "alternateName": ["Wisconsin Eats", "WI Eats", "Wisconsin Eats: Fish Fry & Supper Club Guide"],
-            "description": f"A free guide to {N_REST:,} Wisconsin restaurants, with hand-checked lists of {len(FISH)} Friday fish fries, {len(SUP)} supper clubs and {len(CUST)} frozen custard stands. Sort by distance, open Apple Maps' live place card for hours and photos, and save places for Friday.",
-            "url": f"{DOMAIN}/", "image": f"{DOMAIN}/og.png", "screenshot": f"{DOMAIN}/img/screen-home.png",
-            "operatingSystem": "iOS, iPadOS", "applicationCategory": "TravelApplication", "applicationSubCategory": "Food & Drink",
-            "inLanguage": "en", "author": {"@id": PERSON_ID}, "publisher": {"@id": ORG_ID},
-            "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD", "category": "free"}}
-if APP_STORE_URL:
-    app_node["installUrl"] = APP_STORE_URL
-    app_node["sameAs"] = [APP_STORE_URL]
-app_ld = {"@context": "https://schema.org", "@graph": [app_node]}
 title = fit(["Wisconsin Eats: Find a Fish Fry, Supper Club or Restaurant", "Wisconsin Eats: Fish Fry Finder and Supper Club Guide"], 50, 60)
-desc = fit([f"Find a Wisconsin Friday fish fry near you: {len(FISH)} checked by hand, plus {len(SUP)} supper clubs, {len(CUST)} custard stands and {N_REST:,} restaurants. Free iPhone app.",
-            f"Which tavern near you fries perch on Friday? {len(FISH)} hand-checked Wisconsin fish fries, {len(SUP)} supper clubs and {N_REST:,} restaurants, free on iPhone."], 140, 160)
+desc = fit([f"Find a Wisconsin Friday fish fry near you: {len(FISH)} checked by hand, plus {len(SUP)} supper clubs, {len(CUST)} custard stands and {N_REST:,} restaurants. Free on the web.",
+            f"Which tavern near you fries perch on Friday? {len(FISH)} hand-checked Wisconsin fish fries, {len(SUP)} supper clubs and {N_REST:,} restaurants, free to search."], 140, 160)
 city_cards = "".join(f'<li><a href="{city_url(c)}">{e(c)}</a></li>' for c in CITY_PAGES)
 checked_line = (f"The {len(FISH)} fish fries, {len(SUP)} supper clubs and {len(CUST)} custard stands in the guides were each checked open in {HAND_CHECKED}"
                 + (", and so was every place shown with a founding year or an honor." if all_dated_checked else "."))
 body = f"""  <main id="main">
   <section class="hero">
-    <p class="kicker">{BRAND} · {TAGLINE.lower()} · iPhone and iPad</p>
+    <p class="kicker">{BRAND} · {TAGLINE.lower()}</p>
     <h1>Wisconsin restaurants, from Friday fish fry to supper club</h1>
     <p class="lede">Which tavern near you fries perch on Friday night? {BRAND} answers that from a hand-checked list of {len(FISH)} fish fries, with {len(SUP)} supper clubs and {len(CUST)} custard stands beside it, plus {N_REST:,} restaurants, cafés, taverns and bakeries across {N_TOWNS:,} Wisconsin towns.</p>
-    {cta('<a class="btn btn-ghost" href="/explore/">Search on the web</a>')}
-    <ul class="stats" aria-label="What's in the app">
+    {cta('<a class="btn" href="/explore/">Search on the web</a>')}
+    <ul class="stats" aria-label="What's in the guide">
       <li><b>{len(FISH)}</b><span>Friday fish fries</span></li>
       <li><b>{len(SUP)}</b><span>supper clubs</span></li>
       <li><b>{len(CUST)}</b><span>custard stands</span></li>
@@ -1654,7 +1613,7 @@ body = f"""  <main id="main">
 
   <section id="what">
     <h2>Built around Friday night, not star ratings</h2>
-    <p class="sub">Most restaurant apps sort by stars. This one starts from the Wisconsin calendar: fish on Friday, a supper club when there's something to celebrate, custard on a summer evening, and the taverns and bakeries that have been open for generations. {checked_line} Ratings, hours and photos are Apple Maps' own, in its live place card.</p>
+    <p class="sub">Most restaurant guides sort by stars. This one starts from the Wisconsin calendar: fish on Friday, a supper club when there's something to celebrate, custard on a summer evening, and the taverns and bakeries that have been open for generations. {checked_line} Ratings, hours and photos are Apple Maps' own, a link away in the web search.</p>
   </section>
 
   <section id="how">
@@ -1666,16 +1625,9 @@ body = f"""  <main id="main">
     </ol>
   </section>
 
-  <section id="screens">
-    <h2>Inside the app</h2>
-    <ul class="shots" tabindex="0" aria-label="Wisconsin Eats app screenshots">
-      {"".join(shot_html)}
-    </ul>
-  </section>
-
   <section id="guides">
     <h2>Read the guides on the web</h2>
-    <p class="sub">The hand-checked lists from the app, one page each.</p>
+    <p class="sub">The hand-checked lists, one page each.</p>
     <div class="grid2">
       <a class="card" href="/wisconsin-fish-fry.html"><h3>Wisconsin Friday fish fry guide</h3><p>{len(FISH)} fish fries grouped by region and town, each with its fish, days and sides when the place lists them.</p></a>
       <a class="card" href="/wisconsin-supper-clubs.html"><h3>Wisconsin supper club guide</h3><p>{len(SUP)} supper clubs by region, with the year each opened where we could pin it down.</p></a>
@@ -1696,26 +1648,26 @@ body = f"""  <main id="main">
 
   <section id="pricing">
     <h2>No price tag, no ads</h2>
-    <p class="sub">{BRAND} costs nothing: no sign-up, no ads, nothing to buy inside it. The data ships with the app, so the lists still open on a lake road with one bar of signal.</p>
+    <p class="sub">{BRAND} costs nothing: no sign-up, no ads, nothing to buy. The guides and the search are open to anyone with a browser. The Eats Ranked app keeps a state's lists on the phone, so they still open on a lake road with one bar of signal.</p>
   </section>
 
   <section id="privacy">
     <h2>What we know about you: nothing</h2>
-    <p class="sub">The app sends us no data at all. If you share your location, the phone uses it to put the closest places first, and the places you save stay on the phone too. This site has no cookies and no trackers. <a href="/privacy.html">Read how the app and this site handle data</a>.</p>
+    <p class="sub">This site has no sign-in, no cookies and no trackers, and it sends us no data at all. If you share your location, your browser uses it to put the closest places first, and the places you save stay in your browser too. <a href="/privacy.html">Read how this site handles data</a>.</p>
   </section>
 
   <section id="faq">
-    <h2>Fish fry and app questions</h2>
+    <h2>Fish fry questions</h2>
     {faq_html}
   </section>
 
   <section id="download" class="final">
     <h2>Ready for Friday?</h2>
-    <p class="sub">{BRAND} is free for iPhone and iPad{" on the App Store" if APP_STORE_URL else ", and on its way to the App Store. Ask for early access, or use the guides and the web app in the meantime"}.</p>
-    <div class="cta-row">{store_button()}</div>
+    <p class="sub">The guides and the web search are free and open now. The same Wisconsin guide is in {APP_LINK}, one free app with the state guides inside, {APP_WHEN}.</p>
+    <div class="cta-row"><a class="btn" href="/explore/">Search on the web</a><a class="btn btn-ghost" href="{APP_URL}" rel="noopener">About the Eats Ranked app</a></div>
   </section>
   </main>"""
-written.append(page("index.html", title, desc, body, [app_ld, faq_ld]))
+written.append(page("index.html", title, desc, body, [faq_ld]))
 
 # ---------------------------------------------------------------- about
 cal = D.get("calibration", {})
@@ -1728,15 +1680,15 @@ body = f"""{nav}
   <section class="hero">
     <p class="kicker">About {BRAND}</p>
     <h1>Who's behind {BRAND}, and where its lists come from</h1>
-    <p class="lede">{BRAND} (“WI Eats”) is {AUTHOR}'s independent app and website, a free guide to {N_REST:,} Wisconsin restaurants. Its {len(FISH)} Friday fish fries, {len(SUP)} supper clubs and {len(CUST)} custard stands were each checked by hand, and there's no account to make, no ads and no tracking.</p>
+    <p class="lede">{BRAND} (“WI Eats”) is {AUTHOR}'s independent website, a free guide to {N_REST:,} Wisconsin restaurants. Its {len(FISH)} Friday fish fries, {len(SUP)} supper clubs and {len(CUST)} custard stands were each checked by hand, and there's no account to make, no ads and no tracking.</p>
   </section>
   <section id="maker">
     <h2 id="nicholas-soderstrom">Who makes it</h2>
-    <p>{AUTHOR} builds and maintains both the app and this website. {BRAND} is not affiliated with, endorsed by or operated by the City of Milwaukee, Public Health Madison &amp; Dane County, the James Beard Foundation, Apple, or any restaurant, team or chain.</p>
+    <p>{AUTHOR} builds and maintains this website and the Eats Ranked app, which carries the same guide on iPhone and iPad. {BRAND} is not affiliated with, endorsed by or operated by the City of Milwaukee, Public Health Madison &amp; Dane County, the James Beard Foundation, Apple, or any restaurant, team or chain.</p>
     <h2>How a place gets on the lists</h2>
     <p>Every fish fry, supper club, custard stand and icon on the lists was looked up by hand in {HAND_CHECKED}. Each needed a 2025 or 2026 source, such as its own website or menu, a local news story or its Travel Wisconsin listing, and its street address was checked as well. The research keeps facts and a source link for each place, never review text or anyone's ratings, and a place it finds closed is taken off.</p>
     <p>Everything else among the {N_REST:,} comes from Overture Maps' open place data, Milwaukee's list of active food dealer and tavern licenses, and Public Health Madison &amp; Dane County's list of licensed establishments. Map listings stay in only where that source proved reliable: tested against the Milwaukee and Dane County license lists, its high-confidence listings turned out to be a licensed business {rate_txt} of the time. Each website link is fetched and checked, and one that no longer leads to the place's own site is dropped.</p>
-    <p>The letter grades on Dane County places are ours, set on a curve from the county's routine inspections since January 2023: a summary of its results, not an official grade. No other Wisconsin county publishes inspections in bulk, so places elsewhere have no grade. Star ratings, reviews, hours and photos in the app all come live from Apple Maps' place card; {BRAND} keeps none of them and sorts by none of them.</p>
+    <p>The letter grades on Dane County places are ours, set on a curve from the county's routine inspections since January 2023: a summary of its results, not an official grade. No other Wisconsin county publishes inspections in bulk, so places elsewhere have no grade. Star ratings, reviews, hours and photos are Apple Maps' own, a link away in the web search; {BRAND} keeps none of them and sorts by none of them.</p>
     <h2>Updates</h2>
     <p>The restaurant data in this build dates from {long_date(BUILD_DATE)}, and the hand checks from {HAND_CHECKED}. A new build follows when the research or the open data changes, and that's when corrections land. Restaurants open and close, so call ahead before a long drive.</p>
     <h2>Sources and licenses</h2>
@@ -1745,7 +1697,7 @@ body = f"""{nav}
       <li><b>City of Milwaukee Open Data</b>: active food dealer and tavern licenses, modified for use here. The City of Milwaukee makes no warranty as to the data's accuracy, completeness or timeliness and does not endorse {BRAND}.</li>
       <li><b>Public Health Madison &amp; Dane County</b>: licensed establishments and routine inspection results, modified for use here. Public Health Madison &amp; Dane County makes no warranty as to the data's accuracy, completeness or timeliness and does not endorse {BRAND}.</li>
       <li><b>Honors</b>: shown as plain facts, each checked by hand against its public announcement: James Beard Foundation awards, finalists, semifinalists and America's Classics, and the other honors listed with a place. James Beard Foundation and James Beard Award are trademarks of the James Beard Foundation.</li>
-      <li><b>Maps</b>: county outlines © OpenStreetMap contributors and Overture Maps Foundation (ODbL). In the app, maps, place cards and directions are by Apple Maps.</li>
+      <li><b>Maps</b>: county outlines © OpenStreetMap contributors and Overture Maps Foundation (ODbL). In the Eats Ranked app, maps, place cards and directions are by Apple Maps.</li>
     </ul>
     <h2>Foursquare notice</h2>
     <div class="notice">{e(FOURSQUARE_NOTICE)}</div>
@@ -1756,7 +1708,7 @@ body = f"""{nav}
 about_ld = {"@context": "https://schema.org", "@type": "AboutPage", "url": f"{DOMAIN}/about.html", "name": f"About {BRAND}",
             "mainEntity": {"@id": PERSON_ID}, "isPartOf": {"@id": SITE_ID}, "dateModified": modified(PAGES_ADDED)}
 written.append(page("about.html", fit([f"About Wisconsin Eats: Who Makes It and Where the Data Comes From", "About Wisconsin Eats: Sources, Methods and Who Makes It"], 50, 60),
-                    fit([f"Wisconsin Eats is an independent app and website by {AUTHOR}. How the hand-checked fish fry and supper club lists are built, plus sources and licenses.", f"Wisconsin Eats is an independent app and website by {AUTHOR}: how the hand-checked fish fry and supper club lists are built, and our sources."], 140, 160),
+                    fit([f"Wisconsin Eats is an independent restaurant guide by {AUTHOR}. How the hand-checked fish fry and supper club lists are built, plus sources and licenses.", f"Wisconsin Eats is an independent restaurant guide by {AUTHOR}: how the hand-checked fish fry and supper club lists are built, and our sources."], 140, 160),
                     body, [about_ld, bc], published=PAGES_ADDED))
 
 # ---------------------------------------------------------------- privacy and terms
@@ -1765,20 +1717,9 @@ body = f"""{nav}
   <main id="main" class="legal">
   <section class="hero">
     <h1>Privacy policy</h1>
-    <p class="lede">Short version: the {BRAND} app collects nothing about you, and this website doesn't track you. Last updated {long_date(PRIVACY_UPDATED)}.</p>
+    <p class="lede">Short version: this website doesn't track you. No account, no analytics, no ads, no cookies. Last updated {long_date(PRIVACY_UPDATED)}.</p>
   </section>
   <section>
-    <h2>The app</h2>
-    <ul>
-      <li><b>No account, no analytics, no ads.</b> The app has no sign-in, no advertising and no analytics or crash-reporting code. We receive no data from it.</li>
-      <li><b>Location.</b> If you allow it, your location is used on your device to sort places by distance and show where you are on the map. It is never sent to us. You can turn it off in Settings at any time.</li>
-      <li><b>Saved places and filters</b> are stored only on your device and are deleted when you delete the app.</li>
-      <li><b>Apple Maps.</b> When you open a place's ratings, hours and photos, or ask for directions, the app asks Apple Maps for that place. Apple handles that request under <a href="https://www.apple.com/legal/privacy/" rel="noopener">Apple's privacy policy</a>, as it does for any app that shows a map.</li>
-      <li><b>Data updates.</b> When you open the app, it checks this website for newer restaurant data, at most once a day (or an hour later if a check didn't go through), and downloads it when there is some. These requests carry no location or identifiers. GitHub, which hosts this site, may keep standard server logs of them, as it does for any visit here.</li>
-      <li><b>Spotlight.</b> The app adds its fish fries, supper clubs and other hand-checked places to your device's search index so you can find them from Spotlight. That index stays on your device.</li>
-      <li><b>Calls, websites and email</b> you start from a place open in the Phone app, your browser or Mail, and are handled by them.</li>
-    </ul>
-    <p>{'On the App Store, the app&#39;s privacy label is &quot;Data Not Collected&quot;.' if APP_STORE_URL else 'The app&#39;s privacy answers to Apple are &quot;Data Not Collected&quot;, which is the label the App Store will show once the app is live there.'}</p>
     <h2>This website</h2>
     <p>The site is static pages hosted on GitHub Pages. It sets no cookies and loads no analytics, fonts or scripts from anyone else. GitHub may keep standard server logs, such as IP addresses, for security; see <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener">GitHub's privacy statement</a>.</p>
     <h2>The web app</h2>
@@ -1787,16 +1728,18 @@ body = f"""{nav}
       <li><b>Near me.</b> The web app asks for your location only when you press Near me or choose the Nearest sort, and your browser asks you first. The location is used in the page to sort places by distance and is never sent anywhere, including to us.</li>
       <li><b>Links out.</b> Apple Maps, directions, websites and phone numbers open in Apple Maps, the place's own site or your phone, under their own privacy policies.</li>
     </ul>
+    <h2>The Eats Ranked app</h2>
+    <p>On iPhone and iPad, the Wisconsin guide is part of the Eats Ranked app, {APP_WHEN}. Eats Ranked has its own privacy policy at <a href="{APP_PRIVACY_URL}" rel="noopener">eatsranked.com/privacy.html</a>. In short, it collects nothing about you. When it downloads or refreshes the Wisconsin guide it fetches data files from this website, in requests that carry no location and no identifier; GitHub may log them as it does any visit here.</p>
     <h2>Email</h2>
     <p>If you email us, we use your message and address only to reply and to fix the listing you told us about. We don't add you to a mailing list or share your address. Mail to {EMAIL} is forwarded to our inbox by Cloudflare Email Routing, which handles it under <a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare's privacy policy</a>.</p>
     <h2>Children</h2>
-    <p>The app collects no personal information from anyone, including children.</p>
+    <p>This website collects no personal information from anyone, including children.</p>
     <h2>Changes and contact</h2>
     <p>If this policy changes, the new version will be posted here with a new date. Questions: <a href="mailto:{EMAIL}">{EMAIL}</a>.</p>
   </section>
   </main>"""
-written.append(page("privacy.html", "Privacy Policy: Wisconsin Eats Fish Fry & Restaurant App",
-                    fit(["The Wisconsin Eats privacy policy: the app collects no data, keeps your location and saved places on your device, and this website sets no cookies at all."], 140, 160),
+written.append(page("privacy.html", "Privacy Policy: Wisconsin Eats Fish Fry & Restaurant Guide",
+                    fit(["The Wisconsin Eats privacy policy: this website collects no data, keeps your location and saved places in your browser, and sets no cookies at all."], 140, 160),
                     body, [bc], lastmod=PRIVACY_UPDATED))
 
 nav, bc = crumbs([("Home", "/"), ("Terms of use", "/terms.html")])
@@ -1804,17 +1747,17 @@ body = f"""{nav}
   <main id="main" class="legal">
   <section class="hero">
     <h1>Terms of use</h1>
-    <p class="lede">The plain-language terms for the {BRAND} app and this website. Last updated {long_date(POLICY_UPDATED)}.</p>
+    <p class="lede">The plain-language terms for {BRAND}, this website. Last updated {long_date(POLICY_UPDATED)}.</p>
   </section>
   <section>
-    <h2>What the app is</h2>
+    <h2>What {BRAND} is</h2>
     <p>{BRAND} is a free guide to restaurants in Wisconsin, made by {AUTHOR}. It is provided as is, for personal use, without charge and without warranties of any kind.</p>
     <h2>Check before you go</h2>
     <p>Restaurants open, close, change their hours and change their menus. Fish fry days, fish, sides and founding years are what each place or a named source said when we checked in {HAND_CHECKED}. We work to keep the lists right, but we can't promise that any listing is current or complete. Call the restaurant before you make the trip.</p>
     <h2>Inspection grades</h2>
     <p>Grades in the Inspections guide are our own summary, graded on a curve from Public Health Madison &amp; Dane County's routine inspection records since January 2023. They are not official grades and are not a statement by the health department. For official records, see Public Health Madison &amp; Dane County.</p>
     <h2>Other people's content</h2>
-    <p>Ratings, reviews, hours and photos in each place card come from Apple Maps and are Apple's and its providers', under Apple's terms. Restaurant names and trademarks belong to their owners. {BRAND} is not affiliated with any restaurant, team, chain or government agency.</p>
+    <p>The web search and each place's page link to Apple Maps; the ratings, reviews, hours and photos there are Apple's and its providers', under Apple's terms. Restaurant names and trademarks belong to their owners. {BRAND} is not affiliated with any restaurant, team, chain or government agency.</p>
     <h2>Data sources and licenses</h2>
     <ul>
       <li>Overture Maps Foundation places data: data from Meta, Microsoft, DAC and BrightQuery under the <a href="/licenses/CDLA-Permissive-2.0.txt">Community Data License Agreement, Permissive 2.0</a>; data from Foursquare (© Foursquare Labs, Inc.) under the <a href="/licenses/Apache-2.0.txt">Apache License 2.0</a>, with its <a href="/licenses/Foursquare-NOTICE.txt">notice</a>; data from AllThePlaces under CC0 1.0. County outlines under the Open Database License, © OpenStreetMap contributors, Overture Maps Foundation.</li>
@@ -1827,12 +1770,12 @@ body = f"""{nav}
     <h2>Corrections</h2>
     <p>If a listing is wrong, or you own a restaurant and want something fixed, email <a href="mailto:{EMAIL}">{EMAIL}</a>. We fix mistakes in the next update.</p>
     <h2>Liability</h2>
-    <p>To the extent the law allows, we are not liable for any loss arising from use of the app or site, including a wasted drive to a closed restaurant. Wisconsin law governs these terms.</p>
+    <p>To the extent the law allows, we are not liable for any loss arising from use of this site, including a wasted drive to a closed restaurant. Wisconsin law governs these terms.</p>
     <h2>Changes</h2>
     <p>We may update these terms; the current version and its date are always on this page. See also the <a href="/privacy.html">privacy policy</a>.</p>
   </section>
   </main>"""
-written.append(page("terms.html", "Terms of Use: Wisconsin Eats Fish Fry & Restaurant App",
+written.append(page("terms.html", "Terms of Use: Wisconsin Eats Fish Fry & Restaurant Guide",
                     fit(["The Wisconsin Eats terms of use: a free Wisconsin restaurant guide, provided as is. Check before you go, and see where each listing and grade comes from."], 140, 160),
                     body, [bc], lastmod=POLICY_UPDATED))
 

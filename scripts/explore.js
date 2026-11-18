@@ -1,4 +1,4 @@
-// Wisconsin Eats web app: the iPhone app's guides, search, filters, map and place details, in the browser.
+// Wisconsin Eats web app: the guides, search, filters, map and place details, in the browser.
 // Same data file as the app (split into core + detail by scripts/make-site.py). No cookies, no trackers;
 // saved places and the last guide live in this browser's localStorage only, and the location for "Near me" never leaves the page.
 // The page's Content-Security-Policy allows only this inline script (by hash) and same-origin fetches, so: no inline event
@@ -301,7 +301,8 @@
     }
     html += section("How we know it's here", kv("Listed as", TIER[p.t]) + (p.t === 2 ? kv("License list", JUR[p.j]) : "") + kv("License number", d.lic)
       + (p.ch >= 2 ? kv("Locations in Wisconsin", p.ch.toLocaleString()) : "") + `<p class="ex-fine">${esc(howWeKnow(p))}</p>`);
-    html += `<p class="ex-app">Save it on your phone: <a class="store-btn" href="${BASE}/#download">get the free iPhone app</a>.</p>`;
+    // the app is Eats Ranked, which carries this guide; data-applive is set by scripts/make-site.py (APP_LIVE) once it's on the App Store
+    html += `<p class="ex-app">Also in <a href="https://eatsranked.com/#app" rel="noopener">Eats Ranked for iPhone and iPad</a>, ${document.getElementById("ex-app").dataset.applive ? "free on" : "coming soon to"} the App Store.</p>`;
     const panel = $("#ex-panel");
     panel.innerHTML = html;
     panel.hidden = false;

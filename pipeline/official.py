@@ -157,7 +157,7 @@ def inspection_record(ins, v, since="2023-01-01"):
     g = rec.groupby("lic")
     r = pd.DataFrame({"n_insp": g.size(), "n_reinsp": g.reinsp.sum(), "viol_per": g.n_viol.mean(), "rf_per": g.n_rf.mean(),
                       "n_pest": g.pest.sum(), "n_repeat": g.rep.sum()})
-    last = rec.sort_values("d").groupby("lic").tail(1).set_index("lic")
+    last = rec.sort_values(["d", "InspectionNbr"], kind="stable").groupby("lic").tail(1).set_index("lic")   # two visits on one day: the later number
     r["last_date"] = last.d.dt.strftime("%Y-%m-%d").reindex(r.index)
     r["last_reinsp"] = last.reinsp.reindex(r.index)
     r["n_susp"] = susp.reindex(r.index).fillna(0).astype(int)

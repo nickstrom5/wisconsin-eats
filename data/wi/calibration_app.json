@@ -14,7 +14,7 @@
   },
   "meta_low": {
    "n": 341,
-   "official": 0.243
+   "official": 0.238
   },
   "meta_mid": {
    "n": 269,
@@ -22,13 +22,13 @@
   },
   "other_sources": {
    "n": 778,
-   "official": 0.118
+   "official": 0.116
   }
  },
  "dane": {
   "bq_high": {
    "n": 219,
-   "official": 0.269
+   "official": 0.265
   },
   "brand_feed": {
    "n": 36,
@@ -36,7 +36,7 @@
   },
   "meta_high": {
    "n": 1119,
-   "official": 0.75
+   "official": 0.749
   },
   "meta_low": {
    "n": 231,
@@ -48,7 +48,7 @@
   },
   "other_sources": {
    "n": 775,
-   "official": 0.097
+   "official": 0.094
   }
  }
 }

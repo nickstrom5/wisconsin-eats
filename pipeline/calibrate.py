@@ -2,14 +2,15 @@
 
 Inside Milwaukee's city limits (City of Milwaukee active restaurant + tavern licenses) and Dane County (PHMDC licensed
 restaurants), every Overture eating/drinking listing is checked against the official list: same business name nearby,
-or the same street address with a distinctive name word in common. Match rates are reported by where the listing came
-from and whether Google had it open in 2021, the same breakdown that was measured on Chicago.
+or the same street address with a distinctive name word in common, the address's own words aside (listings_util).
+Match rates are reported by where the listing came from and whether Google had it open in 2021, the same breakdown
+that was measured on Chicago.
 """
 import json, math
 import numpy as np, pandas as pd
 from shapely.geometry import shape, Point
 from shapely.prepared import prep
-from common import name_sim, _stems, GENERIC, WI
+from common import name_sim, _stems, GENERIC, WI, LEGAL_W
 import official
 from listings_util import official_match
 
@@ -25,7 +26,7 @@ res = {}
 for jur in ("mke", "dane"):
     L = o[o.area == jur].reset_index(drop=True)
     R = F[(F.jur == jur) & F.active].reset_index(drop=True)
-    m = official_match(L, R)          # listing index -> official index
+    m = official_match(L, R, town_words=LEGAL_W)          # listing index -> official index, matched as wisconsin.py matches
     L["off_any"] = L.index.map(lambda i: i in m)
     L["off_rest"] = L.index.map(lambda i: i in m and R.kind.iat[m[i]] in ("restaurant", "tavern"))
     s = L.src.fillna("none")
@@ -59,7 +60,7 @@ app = {}
 for jur in ("mke", "dane"):
     L = o2[o2.area == jur].reset_index(drop=True)
     R = F[(F.jur == jur) & F.active].reset_index(drop=True)
-    m = official_match(L, R)
+    m = official_match(L, R, town_words=LEGAL_W)
     L["hit"] = L.index.map(lambda i: i in m)
     t = L.groupby("grp").hit.agg(["size", "mean"])
     app[jur] = {g: {"n": int(r["size"]), "official": round(float(r["mean"]), 3)} for g, r in t.iterrows()}

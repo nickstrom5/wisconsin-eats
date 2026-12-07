@@ -1,6 +1,6 @@
 {
  "generated": "2026-10-21",
- "restaurants": 16346,
+ "restaurants": 16352,
  "towns": 828,
  "fish_fry": 402,
  "supper_clubs": 211,
@@ -27,13 +27,13 @@
  "place_pages": 614,
  "cities": {
   "Milwaukee": {
-   "restaurants": 2021,
+   "restaurants": 2017,
    "fish_fry_near": 44,
    "supper_near": 14,
    "custard_near": 9
   },
   "Madison": {
-   "restaurants": 945,
+   "restaurants": 952,
    "fish_fry_near": 39,
    "supper_near": 15,
    "custard_near": 1

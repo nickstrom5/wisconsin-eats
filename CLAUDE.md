@@ -10,6 +10,10 @@ Read `README.md` and `playbook/01-strategy.md` first. Never modify anything in `
 - The App Store build ships **no Google-derived data**: no ratings, reviews, price levels, review-text mentions or Google matching.
   `WI_APP=1` switches `pipeline/wisconsin.py` into that mode and writes `data/app/places.json`. Copy it to
   `WisconsinEats/Resources/places.json` after every rebuild. Ratings, hours and photos come live from Apple Maps' own place card.
+- The app data's date (`generated`) is the day of the build: the app counts its one-year window for best and worst inspections
+  from it, and the site prints it as the date of the data. A correction that fetches no new records keeps the date of the data it
+  corrects (`WI_DATA_DATE=2026-10-21 WI_APP=1 python wisconsin.py`), and the publish tools number it as a correction of that
+  date (`2026-10-21.2`). A mistyped or future date stops the build at once (2026-12-03).
 - The Fish Fry, Supper Clubs and Custard guides list only **hand-checked** places (`hc: 1` in places.json). Each one matches an
   open entry in `data/curated.json` or `data/research/app/*.json` with a 2025–26 source. A listing merely *named* "… Supper Club"
   keeps its tag and stays in the directory, but it is not in a guide. Copy that promises "checked open" must stay true.
@@ -35,6 +39,39 @@ Read `README.md` and `playbook/01-strategy.md` first. Never modify anything in `
   street number) and the kept row inherits the dropped one's hand check and facts. Phones ship as +1 and ten digits or not at all.
 - The research matcher's statewide name fallback must stay within 30 km of the researched town (Chetek's Caddy Shack once landed
   on Hayward's Caddyshak).
+- A map listing takes an official record (its license, its inspection result) only on evidence that the two are one business, and
+  the words of their own street and town are none (`pipeline/listings_util.py`: `official_match`, `name_evidence`). "Via Downer"
+  once carried BelAir Cantina **Downer**'s license and "Milk Can Hamburgers **Milwaukee** To-Go" Wingstop's, whose licensee is
+  "GK Milwaukee Wings" (2026-12-03). At the same street address a pair the names refuse still stands for a reason in
+  `same_place` (2026-12-04): the record is the venue's host (Museum Café on MILWAUKEE ART MUSEUM), the names agree allowing a
+  spelling slip, an acronym or a number word, or, only where the record is its address's one business, they name the same kind of
+  place with nothing distinctive left. A venue on its host's record (`why == "host"`) keeps its listing and its license but shows
+  an inspection result only through `host_result`, never another outlet's.
+- The rule's helpers and word lists (from `_CANON` to `record_names`) are California's, byte for byte, and `test_matching.py`
+  holds the copy to its hash: a change to the rule is made in `ca-eats` and copied, never made here. Wisconsin's own are
+  `official_match`, `address_crowd` and `pair_at_address` (the second pass asks the same evidence: a shared street address alone
+  pairs nothing), `GENERIC`, and the `town_words=LEGAL_W` the callers pass (company words such as INVESTMENT) with no statewide
+  list of towns: Carson's, Dale Z's and The Wolf are Wisconsin towns. Checks: `cd pipeline && ../.venv/bin/python test_matching.py`.
+- Dane County's rows often name the licence holder, not the place ("Holmes, Marissa M" for Marie's Soul Food, "Roaring Fork Llc"
+  for a Qdoba). The second pass pairs such a row with the one unlicensed listing at its street address (`why == "licensee"`) only
+  when both are in the same town, the row is its address's one business, and its name has no word of food or of a kind of place.
+  It then gives its inspection result like any pairing by name.
+- `GENERIC` is Wisconsin's own list. Before adding a word, trace the pairings with and without it: another state's generic words
+  are brand names here (PIT, RANCH, GREEN, BAYOU and CHILI would cost Pizza Pit, Pizza Ranch, The Village Green, North of the Bayou
+  and Chili's their records).
+- A sort before a de-dup names its tie-break and is stable (`sort_values([...], kind="stable")`). The default sort reshuffled
+  equal rows whenever the row count changed: a fix that removed 8 listings moved 7 places it never touched (2026-12-03).
+  Equal listings go by the higher id and a business's licenses by the highest id; the picked license rows then go on in
+  ascending license order, because the app's duplicate removal settles two equal same-name places by position (with the
+  highest first it hid a listed place and listed a hidden one). All are interim keys, chosen because they moved the fewest
+  places against the published data; which record stands for a business that holds several is Nick's to decide. A loop that
+  keeps the first of equal scores must not run over a set (`curated_matcher` did).
+- Hand picks sit beside the code they steer in `pipeline/wisconsin.py`, each with its reason: `CUR_TIE` (a hand-written
+  entry tied between two listings at one address), `PINNED` (a record paired with a listing by hand: Lake Vista Cafe on
+  Monona Catering's record) and the names in `HARD` (hidden whatever else says: Capitol Lakes, Culinary Express). The build
+  prints the hand pairings it made and any that found no listing. `CUR_TIE` says where an entry's mark goes; the first pass,
+  which keeps a hand-verified listing despite the source rule, takes the first of tied listings in list order
+  (`curated_matcher(..., tie={})`), or the listings the entries moved off leave the app.
 - Places the research finds closed go in `data/research/closed.json` (with a source) or get `"open": false` in `curated.json`.
 - Verified addresses Overture can't place: run `pipeline/geocode_research.py` (US Census geocoder), then rebuild.
 

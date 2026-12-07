@@ -1,28 +1,36 @@
 {
  "schema": 2,
- "version": "2026-10-21.1",
+ "version": "2026-10-21.2",
  "records_through": "2026-10-21",
  "min_app_build": 1,
  "files": {
   "detail-all": {
-   "path": "detail-all-cd3bc9454ef6.json",
-   "sha256": "cd3bc9454ef65fbc474523cf33941b5b3c25166e403fb9f1dff439ae5d8e23c3",
-   "bytes": 1283853
+   "path": "detail-all-1c81dabf1b6c.json",
+   "sha256": "1c81dabf1b6ccfe6cd552a2a209e27f7faa602d840b7047238e54def59e42bda",
+   "bytes": 1284330
   },
   "places": {
-   "path": "places-66203f890f48.json",
-   "sha256": "66203f890f489126cdef4fe833013d290d0615eb217201360133298554ec8ee4",
-   "bytes": 2725410
+   "path": "places-6816f4f8e631.json",
+   "sha256": "6816f4f8e631f6f1fe3b411c9b2111cde7f8a7cd70b3b0f2f374de219a6b258d",
+   "bytes": 2727535
   },
   "state": {
-   "path": "state-69571984856e.json",
-   "sha256": "69571984856e80b7bd7094b30dd45f5b638144381958c352b60bbc731c4c25ae",
-   "bytes": 14569
+   "path": "state-0afb355d15cd.json",
+   "sha256": "0afb355d15cd86c32c31c2c6dd573524fc1d90be0722b91e0b926c03138f743a",
+   "bytes": 14571
   }
  },
  "counts": {
-  "places": 17294,
-  "restaurants": 16346,
-  "bytes": 4023832
+  "places": 17313,
+  "restaurants": 16352,
+  "bytes": 4026436
+ },
+ "previous": {
+  "version": "2026-10-21.1",
+  "files": {
+   "detail-all": "detail-all-cd3bc9454ef6.json",
+   "places": "places-66203f890f48.json",
+   "state": "state-69571984856e.json"
+  }
  }
 }

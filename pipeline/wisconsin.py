@@ -16,7 +16,7 @@ from shapely.geometry import shape, Point
 from shapely.prepared import prep
 from rapidfuzz import fuzz
 from common import (norm_name, nice, name_sim, cuisine, FOOD_COST, MARGIN, MARGIN_CUISINE, SPEND, GENERIC, _stems, DATA, WI, ROOT,
-                    canon_city, town_key)
+                    canon_city, town_key, LEGAL_W)
 from brands import brand_of
 import official
 import tracking_params   # outbound links lose their tracking tags (QA 2026-10-19, P1 #13)
@@ -27,6 +27,13 @@ from official import street_key, street_nums
 # and no Google matching for inclusion). Listings are kept on Overture's own confidence instead (see calibrate.py --app).
 APP = os.environ.get("WI_APP") == "1"
 SITE = os.environ.get("WI_SITE") or os.path.join(ROOT, "data", "app") if APP else os.environ.get("WI_SITE") or os.path.join(ROOT, "site")
+# The app data's date ("generated"): the app counts its one-year window for best and worst inspections from it, and the site
+# prints it as the date of the data. A build stamps today. A correction that fetches no new records keeps the date of the data
+# it corrects, so it claims nothing newer and moves no window: WI_DATA_DATE=2026-10-21 WI_APP=1 python wisconsin.py
+_TODAY = __import__("datetime").date.today().isoformat()
+DATA_DATE = os.environ.get("WI_DATA_DATE") or _TODAY
+assert re.fullmatch(r"\d{4}-\d\d-\d\d", DATA_DATE) and __import__("datetime").date.fromisoformat(DATA_DATE) and DATA_DATE <= _TODAY, \
+    f"WI_DATA_DATE must be a date up to today, written like 2026-10-21, not {DATA_DATE!r}"
 GOOD_SOURCES = {"meta", "AllThePlaces", "DAC"}
 BASE = {1: 600_000, 2: 1_000_000, 3: 2_200_000, 4: 3_500_000}   # typical yearly sales by price tier (same as Chicago)
 B_FIT = 0.764   # review-volume exponent fit on Chicago's published sales (chi-eats meta.model.b)
@@ -60,9 +67,17 @@ TAX_CUISINE = {
 }
 
 
-def curated_matcher(frame):
+# Hand-written entries with two listings tied for the best match at their street address, and the listing each one belongs on
+# (2026-12-04). The loop in curated_matcher once ran over a set, so a tie went to whichever row number came up first and an
+# entry could move between builds: Memorial Union Terrace sat on the Daily Scoop counter until the row count changed.
+CUR_TIE = {"Memorial Union Terrace": "Der Rathskeller", "The Immigrant Restaurant": "The Immigrant Restaurant",
+           "Popeye's on Lake Geneva": "Nick's on the Lake", "Grill 164": "Grill 164"}
+
+
+def curated_matcher(frame, tie=CUR_TIE):
     """A researched place -> row of frame: same street number and street with a similar name; else a near-exact name in the same town;
-    else a near-exact name that's unique statewide (the research uses the real municipality, the listings the mailing town)."""
+    else a near-exact name that's unique statewide (the research uses the real municipality, the listings the mailing town).
+    tie: the listing an entry belongs on when two tie for its best match; with {} the first in list order has it."""
     by_key = {}
     for i, a in enumerate(frame.street):
         sk = street_key(a)[1]
@@ -95,9 +110,10 @@ def curated_matcher(frame):
         for n in street_nums(c.get("address") or ""):
             cands.update(by_key.get((n, sk), []))
         best, bs = None, 0
-        for i in cands:
+        want = norm_name(tie[c["name"]]) if c["name"] in tie else None
+        for i in sorted(cands):   # in list order, the same every build; an equal score goes to the listing `tie` names
             s_ = max((fuzz.token_set_ratio(m, ks[i]) for m in keys), default=0)
-            if s_ >= 60 and s_ > bs:
+            if s_ >= 60 and (s_ > bs or (s_ == bs and want and ks[i] == want)):
                 best, bs = i, s_
         if best is None and not c.get("chain"):
             ctown = (canon_city(c.get("city") or "") or "").lower()
@@ -127,13 +143,16 @@ o["area"] = [next((a for a, p in AREA.items() if p.contains(Point(x, y))), None)
 F = official.load()
 F = F[F.active].reset_index(drop=True)
 o["off"] = np.nan
+o["why"] = None   # the pairing's reason: "name", or "host" for a venue on its host's record (listings_util.Pairings)
 for jur in ("mke", "dane"):
     sel = o.index[o.area == jur]
     L = o.loc[sel].reset_index(drop=True)
     R = F[F.jur == jur]
-    m = official_match(L, R.reset_index(drop=True))
+    # the words of the pair's own street and town are no evidence of the same business (listings_util), nor are company words
+    m = official_match(L, R.reset_index(drop=True), town_words=LEGAL_W)
     for i, j in m.items():
         o.at[sel[i], "off"] = R.index[j]
+        o.at[sel[i], "why"] = m.why[i]
 o["official"] = o.off.notna()
 print("listings matched to an active license:", int(o.official.sum()))
 
@@ -171,7 +190,10 @@ def load_research():
 
 CUR = CUR + load_research()
 print("verified places: curated", sum(1 for c in CUR if not c.get("research_only")), "+ research-only", sum(1 for c in CUR if c.get("research_only")))
-_m = curated_matcher(o[base_ok].reset_index())
+# This pass only decides which listings stay despite the source rule, so a tie keeps the first in list order, which is what
+# the old loop took wherever it mattered. With CUR_TIE here the listings its entries moved off (Daily Scoop In Memorial Union,
+# Popeye's On Lake Geneva, Todds Bar And Grill, each single-source) left the app in the build of 2026-12-04.
+_m = curated_matcher(o[base_ok].reset_index(), tie={})
 _bo = o.index[base_ok]
 verified = pd.Series(False, index=o.index)
 for c in CUR:
@@ -194,7 +216,10 @@ o = o[keep].reset_index(drop=True)
 # ---------------------------------------------------------------- duplicate listings of one place
 o["biz"] = o.off.map(lambda j: F.biz.iat[int(j)] if j == j else np.nan)
 o["rank"] = o.official.astype(int) * 8 + o.in21.astype(int) * 4 + o.src.isin(GOOD_SOURCES).astype(int) * 2 + o.confidence.fillna(0)
-o = o.sort_values("rank", ascending=False).reset_index(drop=True)
+# best first, equal ranks by listing id: an unstable sort let any change in the number of listings reshuffle the ties, and a
+# place gave way to its equal twin between two builds (Bar 41 / Bar 1000, 2026-12-03). The higher id goes first: no key gives
+# back the picks of the data published on 2026-10-21, and this one moved fewer equal twins than the lower id did (3 against 5)
+o = o.sort_values(["rank", "id"], ascending=[False, False], kind="stable").reset_index(drop=True)
 cell, drop = {}, set()
 for i, r in o.iterrows():
     key = (round(r.lat / 0.001), round(r.lon / 0.0013))
@@ -251,7 +276,15 @@ o["tier"] = np.where(o.official, "official", np.where(confirmed, "both", "listin
 found = set(o.biz.dropna())
 add = F[F.kind.isin(["restaurant", "tavern"]) & ~F.biz.isin(found)].copy()
 add["pri"] = add.kind.map({"restaurant": 0, "tavern": 1})
-add = add.sort_values("pri").drop_duplicates("biz")
+# one license per business: a restaurant's before a tavern's, then the highest license id. Which record should stand for a
+# business that holds several is not settled; until it is, this is the key that moved the fewest places against the data
+# published on 2026-10-21 (built: 19 businesses and one hidden result; the lowest id moved 41 and 6 results)
+add = add.sort_values(["pri", "lic"], ascending=[True, False], kind="stable").drop_duplicates("biz")
+# The rows then go on in license order, lowest first: the app's duplicate removal settles two equal same-name places by
+# position, and with the highest first it swapped three pairs against the published data (Goodman Community Center's hidden
+# result, Flautas Y Chilaquiles Los Villa listed -> hidden, Sap Sap hidden -> listed); this order swaps three hidden ones
+# with no result (Eurest Dining Services, Levy Restaurants at Wisconsin Center District, Westown Association).
+add = add.sort_values(["pri", "lic"], kind="stable")
 print("licensed restaurants/taverns not in the map listings:", len(add), add.jur.value_counts().to_dict())
 
 # Dane County records have no coordinates: place them on Overture's address points (number + street, same town if possible)
@@ -352,11 +385,25 @@ print("added rows matched to Google 2021:", int(A.in21.sum()), "| still unmapped
 # a licensed place the address match missed can sit on top of its own map listing under a slightly different name or the other
 # street of a corner ("Savoy's" / "Savoy's Night Club", "Noodles & Company" on Sligo Dr / Mineral Point Rd): merge it into that listing,
 # unless the listing already matched a license of its own (Centro Cafe and Bar Centro are neighbors, not one place)
-from listings_util import _close_words
+from listings_util import (_close_words, place_words, loose_words, name_evidence, bare_names_differ, same_place, record_names,
+                           address_crowd, host_result, pair_at_address, LOCATION, HOST_REASONS)
 kgrid = {}
 for j, (la, lo) in enumerate(zip(o.lat, o.lon)):
     kgrid.setdefault((round(la / 0.0015), round(lo / 0.002)), []).append(j)
-merge, same_lic = {}, set()
+merge, same_lic, merge_why = {}, set(), {}
+HOLDER_UNSURE = []   # rows in a licence holder's name with several unlicensed listings at the address: paired with none
+# Pairings made by hand, the record's license -> the listing's name. Only where the record is its address's one licensed
+# business and the listing is the building's own outlet under a name no test can tie to it. Each one is checked by hand:
+#   Monona Catering Llc, 1 John Nolen Dr (Monona Terrace): its rooftop Lake Vista Cafe, run by the caterer (2026-12-04)
+PINNED = {"PHMDC-51345-42361": "Lake Vista Cafe"}
+PIN_DONE = []
+oplace =[place_words(a, c) for a, c in zip(o.street, o.city)]   # the address's own words are no evidence (listings_util)
+oloose = [loose_words(n) for n in o["name"]]
+otown = [place_words(c) for c in o.city]
+CROWD = {}   # businesses at each record's address in its source, as the first pass counts them (listings_util.address_crowd)
+for _jur in ("mke", "dane"):
+    _R = F[F.jur == _jur]
+    CROWD.update(zip(_R.index, address_crowd(_R)))
 o_addr = {}
 for j, a in enumerate(o.street):
     sk = street_key(a)[1]
@@ -366,15 +413,46 @@ for j, a in enumerate(o.street):
 for ai, r in A.iterrows():
     if not r.k:
         continue
-    if r.lat != r.lat:   # no coordinates (a Dane County record with no address point): the same street address and a similar name
+    fj = int(r.off)   # the record's row in F
+    rkeys = list(dict.fromkeys(list(F.at[fj, "keys"]) + [r.k]))   # its own name keys and the row's cleaned name ("NOODLES COMPANY")
+    rtown = place_words(F.at[fj, "city"]) | place_words(r.city)
+    if r.lat != r.lat:
+        # no coordinates (a Dane County record with no address point): a listing at the same street address, inside the record's
+        # own area, that is the same business by the test the first pass applies at a shared address (listings_util.pair_at_address).
+        # The address alone is no evidence: it put Madison licenses and grades on a Green Bay pub (333 Main St), a Pewaukee cafe
+        # and a Mineral Point bar, gave Poke-Mi its food hall's other stalls, and set a Jimmy John's aside as the "second license"
+        # of the Arby's in its building, so it never became a place (name_sim answers 60 for names with nothing in common: the
+        # old "s >= 60" never failed). A listing with its own license sets the row aside only as the same business by name
         sk = street_key(r.street)[1]
+        holder = []   # unlicensed listings that only the "licensee" reason admits: the row names its licence holder, not the place
         for n in street_nums(r.street):
             for j in o_addr.get((n, sk), []):
-                s = name_sim(r.k, o.k.iat[j]) if o.k.iat[j] else 0
-                if s >= 60 or bool(r.st & o.st.iat[j]):
-                    (same_lic.add(ai) if o.official.iat[j] else merge.setdefault(ai, j))
+                if o.area.iat[j] != r.area or not o.k.iat[j]:
+                    continue
+                why2 = pair_at_address(o.k.iat[j], o["name"].iat[j], o.street.iat[j], o.city.iat[j], rkeys, F.at[fj, "name"],
+                                       r.street, r.city, CROWD.get(fj, 1), LEGAL_W)
+                if PINNED.get(F.at[fj, "lic"]) == o["name"].iat[j]:
+                    why2 = "pinned"   # paired by hand (PINNED): no name test can see it
+                if why2 == "licensee":
+                    if not o.official.iat[j] and j not in holder:
+                        holder.append(j)
+                elif why2 and o.official.iat[j]:
+                    if why2 == "name":
+                        same_lic.add(ai)
+                elif why2 and ai not in merge:
+                    merge[ai] = j; merge_why[ai] = why2
+                    if why2 == "pinned":
+                        PIN_DONE.append(F.at[fj, "lic"])
+        # the holder's name says nothing of which listing is meant: it pairs only where no listing at the address pairs by name
+        # or as a venue, and one listing alone stands there without a license
+        if len(holder) == 1 and ai not in merge and ai not in same_lic:
+            merge[ai] = holder[0]; merge_why[ai] = "licensee"
+        elif len(holder) > 1 and ai not in merge and ai not in same_lic:
+            HOLDER_UNSURE.append((r["name"], [o["name"].iat[j] for j in holder]))
         continue
-    best, bs = None, -1
+    best, bs, bwhy = None, -1, None
+    rplace, rloose = place_words(r.street, r.city), loose_words(r["name"])
+    rnames = record_names(F.at[fj, "name"], F.at[fj, "keys"])[1]
     for dy in (-1, 0, 1):
         for dx in (-1, 0, 1):
             for j in kgrid.get((round(r.lat / 0.0015) + dy, round(r.lon / 0.002) + dx), []):
@@ -388,16 +466,33 @@ for ai, r in A.iterrows():
                     continue
                 shared = bool(r.st & o.st.iat[j]) or _close_words(r.st, o.st.iat[j])
                 if (dist <= 60 and (s >= 88 or (shared and s >= 60))) or (dist <= 25 and s >= 75):
-                    if s - dist / 10 > bs:
-                        best, bs = j, s - dist / 10
+                    # and the same business without the words of the two addresses, by the first pass's test (listings_util.official_match):
+                    # "Milwaukee ChopHouse" doesn't take Hilton Milwaukee's license on the strength of MILWAUKEE, 150 m away
+                    place = rplace | oplace[j] | LOCATION
+                    s2, shared2 = name_evidence(o.k.iat[j], [r.k], place, LEGAL_W, oloose[j], rloose)
+                    ok = (dist <= 60 and (s2 >= 88 or (shared2 and s2 >= 60))) or (dist <= 25 and s2 >= 75)
+                    _st = street_key(o.street.iat[j])[1]
+                    same_addr = bool(_st and F.at[fj, "street"] == _st and street_nums(o.street.iat[j]) & street_nums(r.street))
+                    if ok and not same_addr and bare_names_differ(o["name"].iat[j], rnames, place):
+                        ok = False
+                    why2 = "name"
+                    if not ok and same_addr:
+                        reason = same_place(o["name"].iat[j], rnames, place, otown[j] | rtown, CROWD.get(fj, 1))
+                        ok, why2 = reason is not None, ("host" if reason in HOST_REASONS else "name")
+                    if ok and s - dist / 10 > bs:
+                        best, bs, bwhy = j, s - dist / 10, why2
     if best is not None:
-        merge[ai] = best
+        merge[ai] = best; merge_why[ai] = bwhy
 for ai, j in merge.items():
+    o.at[o.index[j], "why"] = merge_why[ai]
     for c in ("official", "off", "biz", "tier", "area"):
         o.at[o.index[j], c] = A.at[ai, c]
 A = A.drop(index=list(set(merge) | same_lic)).reset_index(drop=True)
 print("second licenses of places already on the list:", len(same_lic - set(merge)))
 print("license rows merged into a map listing on the second pass:", len(merge), "| license rows added:", len(A))
+print("of those, rows in their licence holder's name (the address's one business):", sum(1 for w in merge_why.values() if w == "licensee"),
+      "| holder rows left alone, several listings at the address:", HOLDER_UNSURE)
+print("of those, paired by hand:", PIN_DONE, "| hand pairings that found no unlicensed listing:", sorted(set(PINNED) - set(PIN_DONE)))
 # food trucks and caterers licensed at a shared kitchen: 5+ license-only places at one address
 akey = [(n, st) for n, st in zip(A.num, A.street.map(lambda a: street_key(a)[1]))]
 shared_n = collections.Counter(akey)
@@ -764,7 +859,9 @@ HARD = re.compile(r"\b(?:AIRPORT|TERMINAL|CONCOURSE|FISERV FORUM|AMERICAN FAMILY
                   r"LEVY|AVIANDS|SODEXO|ARAMARK|DELAWARE NORTH|CENTERPLATE|COMPASS GROUP|CHARTWELLS|BON APPETIT|HMSHOST|EUREST|GUCKENHEIMER|TAHER|"
                   r"DAVIANS|SSP AMERICA|DELTA SKY CLUB|COMMISSARY|DINING HALL|UNIVERSITY DINING|CORRECTIONAL|PRISON|EXACT SCIENCES|ROCKWELL AUTOMATION|"
                   r"FULL COMPASS|MADISON COLLEGE|CATHOLIC HOME|SENIOR DINING|TRUCK ENTRANCE|CAREERS|BREWERS GUILD|SHELL ROTELLA|MILLER COORS|"
-                  r"BOTTLEHOUSE|MILLER COMPRESSING|EPIC WILD WILD WEST|HARLEY DAVIDSON$)\b")
+                  r"BOTTLEHOUSE|MILLER COMPRESSING|EPIC WILD WILD WEST|HARLEY DAVIDSON$|CAPITOL LAKES|CULINARY EXPRESS)\b")
+# CAPITOL LAKES is a retirement community (333 W Main St, Madison) and CULINARY EXPRESS is Madison College's teaching counter
+# (1701 Wright St): both came up as restaurants on 2026-12-04, when their licenses stopped riding on a neighbour's listing
 # words that usually mean a venue, unless the place is plainly a bar, café or restaurant or has a real following
 SOFT = re.compile(r"\b(?:STADIUM|ARENA|FESTIVAL|CONCESSIONS?|FOOD ?SERVICES?|UNIVERSITY|COLLEGE|SCHOOL|ACADEMY|ELEMENTARY|STUDENT|CAMPUS|"
                   r"HOSPITAL|MEDICAL CENTER|CLINIC|HEALTH CENTER|SENIOR|RETIREMENT|ASSISTED LIVING|NURSING|CARE CENTER|REHAB|CHURCH|PARISH|"
@@ -898,15 +995,24 @@ cols_i = ["n_insp", "n_reinsp", "n_susp", "viol_per", "rf_per", "n_pest", "n_rep
 # the matched license's own inspections; a sibling license of the same business only when it has the same name
 # (a hotel's license is not its bar's: Palette Bar & Grill vs Hotel Indigo at one address)
 lic_keys = dict(zip(F.lic, F["keys"]))
-recs = []
-for lic, ls, k in zip(o.lic, o.lics, o.k):
-    cand = [lic] if isinstance(lic, str) and lic in insp.index else []
-    if not cand and ls:
-        cand = [x for x in ls if x in insp.index and any(name_sim(k or "", kk) >= 85 for kk in lic_keys.get(x, []))]
+lic_name, lic_city = dict(zip(F.lic, F["name"])), dict(zip(F.lic, F.city))
+recs, HOSTED = [], []   # HOSTED: venues on their host's record (name, the host record, the record whose result they show)
+for lic, ls, k, why, nm, cty in zip(o.lic, o.lics, o.k, o.why, o["name"], o.city):
+    if why == "host" and isinstance(lic, str):
+        # a venue paired with its host's record by a host reason only: the result of a host record that names it, or of the
+        # host's one inspected record naming no other outlet; never another outlet's (listings_util.host_result; Nick's rule)
+        mine = {x: (lic_name.get(x), lic_name.get(lic), x in insp.index) for x in dict.fromkeys([lic] + list(ls)) if x.startswith("PHMDC-")}
+        cand = host_result(nm, place_words(cty) | place_words(lic_city.get(lic)), mine) if mine else []
+        HOSTED.append((nm, lic_name.get(lic), [lic_name.get(x) for x in cand]))
+    else:
+        cand = [lic] if isinstance(lic, str) and lic in insp.index else []
+        if not cand and ls:
+            cand = [x for x in ls if x in insp.index and any(name_sim(k or "", kk) >= 85 for kk in lic_keys.get(x, []))]
     if not cand:
         recs.append([np.nan] * len(cols_i)); continue
-    r = insp.loc[cand].sort_values("n_insp", ascending=False).iloc[0]
+    r = insp.loc[min(cand, key=lambda x: (-insp.at[x, "n_insp"], x))]   # the most inspected; equal counts by license id, the same every build
     recs.append([r[c] for c in cols_i])
+print("venues on their host's record:", len(HOSTED), "| shown a result:", sum(1 for h in HOSTED if h[2]), [h for h in HOSTED][:12])
 o[cols_i] = pd.DataFrame(recs, index=o.index, columns=cols_i)
 has = o.n_insp.fillna(0) >= 1
 mean_clean = o.loc[has, "clean"].mean()
@@ -1199,7 +1305,7 @@ if APP:
     # every candidate link, kept or not, so the checker can re-try a dropped one next time
     json.dump(link_cands, open(f"{WI}/website_candidates.json", "w"), indent=0, ensure_ascii=False)
     calib_app = json.load(open(f"{WI}/calibration_app.json")) if os.path.exists(f"{WI}/calibration_app.json") else {}
-    out = {"v": 1, "generated": __import__("datetime").date.today().isoformat(), "cities": CITIES, "cuisines": CUIS, "brands": BRANDS, "tags": TAGS, "sources": SRCS,
+    out = {"v": 1, "generated": DATA_DATE, "cities": CITIES, "cuisines": CUIS, "brands": BRANDS, "tags": TAGS, "sources": SRCS,
            "count": len(places), "count_restaurants": int(len(nv)), "calibration": calib_app, "places": places}
     os.makedirs(SITE, exist_ok=True)
     json.dump(out, open(f"{SITE}/places.json", "w"), separators=(",", ":"), ensure_ascii=False, allow_nan=False, default=str)

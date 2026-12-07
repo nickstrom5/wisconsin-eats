@@ -113,7 +113,17 @@ NORTH SOUTH EAST WEST PARK SQUARE STATION UNION TOWN VILLAGE STREET AVE AVENUE C
 NEW OLD BEST GOLDEN LITTLE BIG KING STAR ORIGINAL FAMOUS FRESH HOT GRAND LA EL LOS LAS DE DEL ON THE Y AT OF LOUNGE SNACK SNACKS
 NOODLE NOODLES ASIAN SHRIMP PATIO CLUB SUPPER INN LODGE SALOON RESORT BREWING BREWERY COMPANY BREW HALL CUSTARD FROZEN CHEESE CURDS
 FRY BRATS BRAT WISCONSIN BAKE CAFETERIA CORNER SPOT STOP PLACE ROOM SPORTS FAMILY STEAKHOUSE STEAK DINER CREAMERY ICE CREAM
-MKE MILW HUT WOK MEAL FUSION BUFFET CUISINE EATS EATERY""".split())
+MKE MILW HUT WOK MEAL FUSION BUFFET CUISINE EATS EATERY
+JAPANESE KOREAN FILIPINO HAWAIIAN""".split())
+# The last line (2026-12-04): a cuisine is no more a name than "Thai" or "Mexican" is. On JAPANESE alone, "Wasabi Japanese Restaurant
+# & Sushi Bar" carried Yumi Japanese Restaurant's record at 449 State St and showed its inspection result. The list is Wisconsin's
+# own: another state's words are brand names here (PIT, RANCH, GREEN, BAYOU and CHILI would cost Pizza Pit, Pizza Ranch, The Village
+# Green, North of the Bayou and Chili's their records), so trace the pairings with and without a word before adding it.
+# company words of a licensee's legal name ("SUNNY SON INVESTMENTS", "PTM VENTURES"): no evidence of the same business either.
+# Passed to listings_util.official_match as its town_words. Wisconsin passes no list of towns with them: the matcher leaves out
+# the pair's own street and town by itself, and a statewide list would cost Carson's, Dale Z's and The Wolf (all three are towns).
+LEGAL_W = frozenset({"LLC", "INC", "CORP", "CORPORATION", "LTD", "CO", "COMPANY", "GROUP", "HOLDINGS", "HOLDING", "HOSPITALITY", "ENTERPRISES",
+                     "ENTERPRISE", "INVESTMENTS", "INVESTMENT", "PROPERTIES", "MANAGEMENT", "VENTURES", "PARTNERS", "DBA", "THE"})
 
 
 def _stems(s):

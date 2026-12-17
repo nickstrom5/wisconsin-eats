@@ -991,7 +991,7 @@ v = official.phmdc_violations()
 o["lic"] = o.off.map(lambda j: F.lic.iat[int(j)] if j == j else None)
 o["lics"] = o.biz.map(lambda b: [x for x in F.lic[F.biz == b] if x.startswith("PHMDC-")] if b == b else [])
 insp = official.inspection_record(ins, v)
-cols_i = ["n_insp", "n_reinsp", "n_susp", "viol_per", "rf_per", "n_pest", "n_repeat", "last_date", "last_reinsp", "clean"]
+cols_i = ["n_insp", "n_reinsp", "n_susp", "viol_per", "rf_per", "n_pest", "n_repeat", "last_date", "last_reinsp", "last_result", "last_return"]
 # the matched license's own inspections; a sibling license of the same business only when it has the same name
 # (a hotel's license is not its bar's: Palette Bar & Grill vs Hotel Indigo at one address)
 lic_keys = dict(zip(F.lic, F["keys"]))
@@ -1015,17 +1015,9 @@ for lic, ls, k, why, nm, cty in zip(o.lic, o.lics, o.k, o.why, o["name"], o.city
 print("venues on their host's record:", len(HOSTED), "| shown a result:", sum(1 for h in HOSTED if h[2]), [h for h in HOSTED][:12])
 o[cols_i] = pd.DataFrame(recs, index=o.index, columns=cols_i)
 has = o.n_insp.fillna(0) >= 1
-mean_clean = o.loc[has, "clean"].mean()
-o["clean_adj"] = ((o.n_insp * o.clean + 2 * mean_clean) / (o.n_insp + 2)).round(0)
-# graded on a curve: Madison inspectors write up more items per visit than Chicago's, so Chicago's fixed cut points would fail a
-# quarter of the county. Instead the county's scores are split in the same shares as Chicago's grades (A 39%, B 35%, C 15%, D 8%, F 3%).
-q = o.loc[has, "clean_adj"].quantile([0.03, 0.11, 0.26, 0.61]).tolist()
-CUTS = [-1, q[0], q[1], q[2], q[3], 101]
-g = pd.cut(o.clean_adj, CUTS, right=False, labels=list("FDCBA")).astype(str)
-g = g.where(~((g == "F") & (o.n_reinsp.fillna(0) == 0) & (o.n_pest.fillna(0) == 0) & (o.n_susp.fillna(0) == 0)), "D")
-g = g.where(~((g == "A") & (o.n_reinsp.fillna(0) > 0)), "B")
-o["grade"] = g.where(has & o.clean_adj.notna(), None).replace("nan", None)
-print("Dane County places with inspections since 2023:", int(has.sum()), "| grades:", o.grade.value_counts().to_dict())
+INS_THROUGH = str(ins.d.max().date())   # the latest inspection of any kind in the county's file
+print("Dane County places with inspections since 2023:", int(has.sum()), "| the county's result at the latest visit:",
+      o.last_result.value_counts().to_dict(), "| file through", INS_THROUGH)
 
 # ---------------------------------------------------------------- sales / profit: the Chicago model
 auv = {a["brand"]: a for a in json.load(open(f"{DATA}/chain_auv.json")) + json.load(open(f"{DATA}/chain_auv_wi_extra.json")) if a.get("auv_usd")}
@@ -1290,9 +1282,9 @@ if APP:
         if x.official:
             lic = x.lic if isinstance(x.lic, str) else (x.id if isinstance(x.id, str) and x.id.startswith(("MKE-", "PHMDC-")) else None)
             if lic: p["lic"] = lic.split("-", 1)[1]
-        if isinstance(x.grade, str):
-            p["in"] = {"g": x.grade, "sc": r(x.clean_adj), "n": r(x.n_insp), "re": r(x.n_reinsp), "vp": r(x.viol_per, 2), "rf": r(x.rf_per, 2),
-                       "pe": r(x.n_pest), "rp": r(x.n_repeat), "su": r(x.n_susp), "ld": x.last_date, "lr": r(x.last_reinsp)}
+        if isinstance(x.last_result, str):   # "r": the county's words for the latest visit, on "ld" ("ri": 1 = a re-inspection); the rest is of routine visits
+            p["in"] = {"r": x.last_result, "n": r(x.n_insp), "re": r(x.n_reinsp), "vp": r(x.viol_per, 2), "rf": r(x.rf_per, 2),
+                       "pe": r(x.n_pest), "rp": r(x.n_repeat), "su": r(x.n_susp), "ld": x.last_date, "lr": r(x.last_reinsp), "ri": 1 if x.last_return == 1 else None}
             p["in"] = {k: v for k, v in p["in"].items() if v is not None}
         while p["id"] in seen_ids:   # two same-name places in one ~100 m cell
             p["id"] = p["id"] + "x"
@@ -1305,7 +1297,7 @@ if APP:
     # every candidate link, kept or not, so the checker can re-try a dropped one next time
     json.dump(link_cands, open(f"{WI}/website_candidates.json", "w"), indent=0, ensure_ascii=False)
     calib_app = json.load(open(f"{WI}/calibration_app.json")) if os.path.exists(f"{WI}/calibration_app.json") else {}
-    out = {"v": 1, "generated": DATA_DATE, "cities": CITIES, "cuisines": CUIS, "brands": BRANDS, "tags": TAGS, "sources": SRCS,
+    out = {"v": 1, "generated": DATA_DATE, "inspections_through": INS_THROUGH, "cities": CITIES, "cuisines": CUIS, "brands": BRANDS, "tags": TAGS, "sources": SRCS,
            "count": len(places), "count_restaurants": int(len(nv)), "calibration": calib_app, "places": places}
     os.makedirs(SITE, exist_ok=True)
     json.dump(out, open(f"{SITE}/places.json", "w"), separators=(",", ":"), ensure_ascii=False, allow_nan=False, default=str)
@@ -1346,8 +1338,8 @@ for i, x in o.iterrows():
         flags = (1 if "America's Classic" in jb else 0) | (2 if re.search(r"\bwinner\b", jb) else 0) | (4 if re.search(r"(?<!semi)finalist", jb) else 0) \
             | (8 if "semifinalist" in jb else 0) | (16 if isinstance(x.icon, str) else 0)
         SP["hon"].append([i, int(round(x.s_icon * 10)), flags])
-    if isinstance(x.grade, str):
-        SP["insp"].append([i, r(x.clean_adj), x.grade, r(x.n_insp), r(x.n_reinsp)])
+    if isinstance(x.last_result, str):
+        SP["insp"].append([i, x.last_result, x.last_date, r(x.n_insp), r(x.n_reinsp), int(x.last_return)])
     for c, v in vals.items():
         if c in SCALE:
             v = None if v is None or v != v else int(round(float(v) * SCALE[c]))
@@ -1361,8 +1353,8 @@ for i, x in o.iterrows():
     if x.official:
         e["lic"] = x.lic if isinstance(x.lic, str) else (x.id if isinstance(x.id, str) and x.id.startswith(("MKE-", "PHMDC-")) else None)
         e["found"] = "list" if x.src == "official" else "match"
-    if isinstance(x.grade, str):
-        e.update({"grade": x.grade, "clean": r(x.clean_adj), "n_insp": r(x.n_insp), "n_reinsp": r(x.n_reinsp), "n_susp": r(x.n_susp),
+    if isinstance(x.last_result, str):
+        e.update({"n_insp": r(x.n_insp), "n_reinsp": r(x.n_reinsp), "n_susp": r(x.n_susp),
                   "viol_per": r(x.viol_per, 2), "rf_per": r(x.rf_per, 2), "n_pest": r(x.n_pest), "n_repeat": r(x.n_repeat),
                   "last_date": x.last_date, "last_reinsp": r(x.last_reinsp)})
     e = {k: v for k, v in e.items() if v is not None and not (isinstance(v, float) and v != v)}
@@ -1373,7 +1365,7 @@ meta = {"generated": "2026-09-25", "cities": CITIES, "cuisines": CUIS, "brands":
         "food_cost": {k: v for k, v in FOOD_COST.items()}, "spend": SPEND, "count": len(o), "count_restaurants": int(len(nv)),
         "count_official": int(nv.official.sum()), "count_both": int((nv.tier == "both").sum()), "count_listing": int((nv.tier == "listing").sum()),
         "n_cities": int(nv.city.nunique()), "overture_release": "2026-09-23.0", "rating_mean": round(float(m_rat), 3),
-        "model": {"b": B_FIT, "n_chains": n_auv}, "grade_cuts": [round(float(x), 1) for x in CUTS[1:5]], "grade_mean": round(float(mean_clean), 1), "calibration": calib, "n_honored": int(o.honored.sum())}
+        "model": {"b": B_FIT, "n_chains": n_auv}, "inspections_through": INS_THROUGH, "calibration": calib, "n_honored": int(o.honored.sum())}
 meta["srcs"] = SRCS
 for _k, _v in list(C.items()) + list(SP.items()):
     _bad = [j for j, x in enumerate(_v) if (isinstance(x, float) and x != x) or (isinstance(x, list) and any(isinstance(y, float) and y != y for y in x))]

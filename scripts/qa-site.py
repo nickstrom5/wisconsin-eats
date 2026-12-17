@@ -99,7 +99,8 @@ SHA = lambda s: "sha256-" + base64.b64encode(hashlib.sha256(s.encode()).digest()
 BANNED_LD = {"aggregateRating", "review", "reviews", "reviewRating", "ratingValue", "reviewCount", "bestRating"}
 OVERCLAIMS = [r"every wisconsin restaurant", r"every restaurant", r"\ball the restaurants?\b", r"\bsearch all\b", r"\bhas all\b",
               r"\ball \d[\d,]* (wisconsin )?(restaurants|fish fries|supper clubs|custard)",
-              r"\b(confirmed|verified) (to be )?open\b"]     # the research checked each place; it can't confirm one is open today
+              r"\b(confirmed|verified) (to be )?open\b",      # the research checked each place; it can't confirm one is open today
+              r"\bgraded on a curve\b", r"\bour (inspection )?grades?\b", r"\bletter grades?\b"]   # results are the county's own (Nick, 2026-12-16)
 # Each state app stands on its own (App Review 4.3(a)): no other state app's name or repo anywhere in docs/, and no other state's
 # name in page code or comments (place data may say "Port Washington" or "Chicago-style", so state names in text are fine)
 OTHER_APPS = re.compile(r"\b(?:(?:florida|california|washington|colorado|connecticut|maine|idaho|new york|illinois) eats|chicago restaurants: ranked|"
@@ -397,6 +398,25 @@ def website_link_checks(files):
         bad(f"data/detail.json: {len(lost)} websites from places.json are missing with no bad verdict, e.g. {lost[:3]}")
 
 
+def inspection_checks():
+    """A Dane County place carries the county's own words for its latest visit and the date, the same in the list's data and the
+    panel's, and no grade or score of ours (dropped 2026-12-16)."""
+    core = json.load(open(os.path.join(DOCS, "data/core.json")))
+    cols, words = core["cols"], core.get("results") or []
+    if {"gr", "sc"} & set(cols):
+        bad("data/core.json: a grade or score of our own is back")
+    n = 0
+    for i, d in enumerate(json.load(open(os.path.join(DOCS, "data/detail.json")))):
+        a = (d or {}).get("in") or {}
+        ir, n = cols["ir"][i], n + bool(a)
+        if {"g", "sc"} & set(a) or a.get("r") != (None if ir is None else words[ir]) or a.get("ld") != cols["ld"][i] or (a and not (a.get("r") and a.get("ld"))):
+            bad(f"data/detail.json row {i}: inspection result and list disagree, or it carries a grade: {a}")
+        if a and not a.get("ri") and (a.get("r") != "No Reinspection Required") != (a.get("lr") == 1):     # "lr": the latest routine visit sent the place back
+            bad(f"data/detail.json row {i}: a routine inspection's result that its own counts contradict: {a}")
+    if not n or not re.fullmatch(r"\d{4}-\d\d-\d\d", core.get("inspections_through") or ""):
+        bad("the web app's data has no inspection results, or no date they run through")
+
+
 def link_graph_checks(files):
     """Every page is at most 3 clicks from the home page, and every place page is linked from a guide, city, region or hub page
     (not only from other place pages' "Nearby" lists)."""
@@ -661,11 +681,46 @@ def webapp_checks(browser, base):
             bad(f"{w}: an emoji search listed places")
         search.fill("")
         page.wait_for_timeout(300)
+        # Inspections: latest first, the county's words on each row and in the panel, no rank and no grade
+        page.locator('.ex-guides button[data-g="inspections"]').click()
+        page.wait_for_timeout(300)
+        rows = page.evaluate("""() => [...document.querySelectorAll('.ex-row')].slice(0, 100).map((r) => [r.querySelector('.ex-res')?.textContent || '',
+            Date.parse(r.querySelector('.ex-metric small')?.textContent || '') || null, !!r.querySelector('.ex-rank')])""")
+        core = json.load(open(os.path.join(DOCS, "data/core.json")))
+        days = [day for _, day, _ in rows]
+        if not rows or any(words not in core["results"] or ranked for words, _, ranked in rows) or None in days or days != sorted(days, reverse=True):
+            bad(f"{w}: the Inspections list isn't the county's results, latest first and unranked: {rows[:3]}")
+        blocks, listed = json.load(open(os.path.join(DOCS, "data/detail.json"))), page.evaluate("() => [...document.querySelectorAll('.ex-row')].map((r) => +r.dataset.i)")
+        for again, kind in ((None, "Routine inspection, "), (1, "Re-inspection, ")):     # a place of each: the panel says which visit the result is from
+            at = next((k for k in listed if blocks[k]["in"].get("ri") == again), None)
+            if at is None:
+                bad(f"{w}: no {kind.rstrip(', ').lower()} among the {len(listed)} latest results")
+                continue
+            page.locator(f'.ex-row[data-i="{at}"]').click()
+            page.wait_for_function("() => document.querySelector('#ex-panel .ex-res')", timeout=60000)
+            panel = page.locator("#ex-panel").text_content() or ""
+            if blocks[at]["in"]["r"] + " " + kind not in panel or "Public Health Madison & Dane County's own result" not in panel or "counts are of routine inspections" not in panel or re.search(r"\bScore\b|/100|our grade", panel):
+                bad(f"{w}: the place panel doesn't show the county's own result and which visit it is from")
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(200)
+        page.locator('.ex-guides button[data-g="fishfry"]').click()
+        page.wait_for_timeout(300)
         # Near me (geolocation under the CSP)
         page.locator("#ex-locate").click()
         page.wait_for_timeout(800)
         if "away" not in (page.locator(".ex-row").first.text_content() or ""):
             bad(f"{w}: Near me didn't sort by distance")
+        # Inspections by distance: the county's words and the date stay on each row
+        page.locator('.ex-guides button[data-g="inspections"]').click()
+        page.locator("#ex-sort").select_option("nearest")
+        page.wait_for_timeout(300)
+        rows = page.evaluate("""() => [...document.querySelectorAll('.ex-row .ex-metric')].slice(0, 100).map((m) =>
+            [m.querySelector('.ex-res')?.textContent || '', m.querySelector('small')?.textContent || ''])""")
+        miles = [float(m[1].replace(",", "")) if (m := re.search(r"^\w{3} \d+, \d{4} · ([\d.,]+) mi$", text)) else -1 for _, text in rows]
+        if not rows or any(words not in core["results"] for words, _ in rows) or min(miles) < 0 or miles != sorted(miles):
+            bad(f"{w}: the Inspections list by distance isn't the county's results, nearest first: {rows[:3]}")
+        page.locator('.ex-guides button[data-g="fishfry"]').click()
+        page.wait_for_timeout(300)
         # the map draws (canvas pixels)
         page.locator('.ex-view button[data-v="map"]').click()
         page.wait_for_timeout(1200)
@@ -986,6 +1041,7 @@ def main():
     website_link_checks(files)
     privacy_storage_checks()
     faq_mirror_checks()
+    inspection_checks()
     app_data_checks()
     page_type_checks(files, core_ids, paths)
     places = sorted(urllib.parse.urlparse(u).path for u in locs if "/places/" in u)

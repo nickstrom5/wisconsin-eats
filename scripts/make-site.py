@@ -48,9 +48,11 @@ BUILD = datetime.date.fromisoformat(BUILD_DATE)
 HAND_CHECKED = "September 2026"
 SITE_LAUNCHED = "2026-09-26"    # the guides and city pages first went up (Article datePublished)
 PAGES_ADDED = "2026-10-07"      # place, region, Lent, about and cities-hub pages first went up
-POLICY_UPDATED = "2026-11-17"   # when the privacy policy or terms text last changed: edit this whenever you edit them (11-17: one app, Eats Ranked)
+POLICY_UPDATED = "2026-12-16"   # when the privacy policy or terms text last changed: edit this whenever you edit them (12-16: inspection results)
 PRIVACY_UPDATED = "2026-11-17"  # the privacy policy alone (11-17: the app is Eats Ranked, with its own policy on the hub)
 SITE_REV = "2026-11-17"         # the last change to this generator's own copy: bump it when you change the words (sitemap lastmod, dateModified)
+INSPECTIONS_REV = "2026-12-16"  # the same for the pages that speak of inspections alone (home, about, web app): the county's own result, no grade of ours
+INS_THROUGH = D["inspections_through"]   # the latest inspection in Public Health Madison & Dane County's file
 
 # The app. This site is the Wisconsin guide on the web. On iPhone and iPad the same guide is inside Eats Ranked, the one app that
 # carries the state guides; there is no Wisconsin-only app. Pages link the hub's app section, which shows the App Store badge once
@@ -67,8 +69,8 @@ CITIES, CUISINES = D["cities"], D["cuisines"]
 SUPPER, FISHFRY, CURDS, CUSTARD, BOIL = 1, 2, 4, 8, 16
 
 
-def modified(published):
-    return max(BUILD_DATE, published, SITE_REV)
+def modified(published, rev=""):
+    return max(BUILD_DATE, published, SITE_REV, rev)
 
 
 def long_date(d):
@@ -1409,14 +1411,16 @@ CORE_KEYS = ["id", "n", "c", "cu", "t", "s", "a", "z", "la", "lo", "b", "ch", "g
 # non-restaurants stay out, except hand-picked icons (shown only in the Icons guide; explore.js checks p.v)
 rows_web = sorted([r for r in D["places"] if r.get("v") != 1 or (r.get("ip") is not None and r.get("hc"))],
                   key=lambda r: (CITIES[r["c"]] if r.get("c") is not None else "", r.get("z") or "", r.get("a") or "", r["id"]))
-cols = {k: [] for k in CORE_KEYS + ["gr", "sc", "in"]}
+# "ir" and "ld": the county's own result of the latest visit, routine or re-inspection (an index into "results", its words as its sheet has them) and the date
+RESULTS = sorted({r["in"]["r"] for r in rows_web if r.get("in")})
+cols = {k: [] for k in CORE_KEYS + ["ir", "ld"]}
 detail = []
 for r in rows_web:
     for k in CORE_KEYS:
         v = r.get(k)
         cols[k].append(round(v, 4) if k in ("la", "lo") and v is not None else v)
     i = r.get("in") or {}
-    cols["gr"].append(i.get("g")); cols["sc"].append(i.get("sc")); cols["in"].append(i.get("n"))
+    cols["ir"].append(RESULTS.index(i["r"]) if i else None); cols["ld"].append(i.get("ld"))
     d = {k: r[k] for k in ("note", "days", "sides", "icon", "hon", "jbf", "lic") if r.get(k)}
     if place_site(r.get("w")):
         d["w"] = place_site(r.get("w"))
@@ -1425,7 +1429,7 @@ for r in rows_web:
     if i:
         d["in"] = i
     detail.append(d or None)
-core = {"generated": D["generated"], "checked": HAND_CHECKED, "cities": CITIES, "cuisines": CUISINES, "brands": D["brands"], "sources": D["sources"],
+core = {"generated": D["generated"], "inspections_through": INS_THROUGH, "checked": HAND_CHECKED, "results": RESULTS, "cities": CITIES, "cuisines": CUISINES, "brands": D["brands"], "sources": D["sources"],
         "calibration": D.get("calibration", {}), "cols": cols}
 json.dump(core, open(f"{DOCS}/data/core.json", "w"), separators=(",", ":"), ensure_ascii=False)
 json.dump(detail, open(f"{DOCS}/data/detail.json", "w"), separators=(",", ":"), ensure_ascii=False)
@@ -1509,9 +1513,11 @@ EXPLORE_CSS = """
   .ex-kv { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; padding: 3px 0; }
   .ex-kv span { color: var(--ink2); }
   .ex-fine { font-size: 13px !important; color: var(--muted) !important; }
-  .ex-grade { display: flex; align-items: center; gap: 10px; font-weight: 600; }
-  .ex-g { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; color: #fff; font: 800 24px/1 var(--display); }
-  .ex-g-A { background: #12733a; } .ex-g-B { background: #4b7a1b; } .ex-g-C { background: #f2b01e; color: #16211d; } .ex-g-D { background: #e8804f; color: #16211d; } .ex-g-F { background: #c1302f; }
+  .ex-result { display: flex; align-items: center; gap: 10px; font-weight: 600; flex-wrap: wrap; }
+  .ex-res { display: inline-block; font: 700 13px/1.35 var(--text); padding: 3px 8px; border-radius: 6px; text-align: center; }
+  .ex-metric .ex-res { align-self: flex-end; margin-bottom: 3px; }
+  @media (max-width: 600px) { .ex-metric .ex-res { max-width: 124px; } }
+  .ex-res-ok { background: #ddefe3; color: #0e5a2b; } .ex-res-mid { background: #ffe9c2; color: #6b3a00; } .ex-res-low { background: #f9d5db; color: #7a0019; } .ex-res-x { background: var(--surface2); color: var(--ink2); }
   .ex-app { margin-top: 22px; font-size: 14px; color: var(--muted); }
   body.ex-open { overflow: hidden; }
   @media (min-width: 601px) { body.ex-open { overflow: auto; } }
@@ -1570,7 +1576,7 @@ after = f"""<div id="ex-scrim" class="ex-scrim" hidden></div>
 webapp_ld = {"@context": "https://schema.org", "@type": "WebApplication", "name": f"{BRAND} web app", "url": url,
              "applicationCategory": "TravelApplication", "operatingSystem": "Any", "browserRequirements": "Requires JavaScript",
              "description": desc, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "publisher": {"@id": ORG_ID}, "author": {"@id": PERSON_ID}}
-written.append(page("explore/index.html", title, desc, body, [webapp_ld, bc], extra_css=EXPLORE_CSS,
+written.append(page("explore/index.html", title, desc, body, [webapp_ld, bc], extra_css=EXPLORE_CSS, lastmod=modified(SITE_LAUNCHED, INSPECTIONS_REV),
                     head_extra="<noscript><style>#ex-app{display:none}</style></noscript>\n", after=after))
 
 # ---------------------------------------------------------------- landing page
@@ -1582,8 +1588,8 @@ faq = [
     ("Is there a fish fry outside Lent?", f"Yes. The places in our fish fry guide serve a regular fish fry, not a Lent-only one (a few Northwoods spots are seasonal), and {NOT_ONLY_FRIDAY} of the {len(FISH)} fry on days besides Friday too. Church and Legion fries that run only in Lent aren't listed. Lent {LENT_YEAR} begins on Ash Wednesday, {long_date(ASH_WEDNESDAY)}."),
     ("Does it cover the Northwoods and Door County?", f"Yes. The Northwoods page has {north[0]} hand-checked places across {n_north_counties} northern counties, and the Door County page has {door[0]}, fish boils included. Western and Central Wisconsin have their own pages, and the web search covers the whole state."),
     ("How were the fish fries and supper clubs checked?", f"By hand, in {HAND_CHECKED}. Each fish fry, supper club and custard stand on our lists had to turn up in a 2025 or 2026 source, such as its own menu page, a dated news story or its Travel Wisconsin listing. The other places among the {N_REST:,} come from Overture Maps' open place data and the City of Milwaukee and Dane County license lists."),
-    ("Do you rate the restaurants?", "Not with stars or reviews, and no list here is sorted by anyone's ratings. The one grade we give is the Dane County inspection summary, which is ours and not official. In the web search, each place links to Apple Maps for its ratings, hours, photos and directions, live from Apple."),
-    ("Why do only Madison-area places have inspection grades?", "Public Health Madison & Dane County publishes its routine inspections as open data, so Dane County places get a grade from their results since January 2023, set on a curve. The grade is our own summary, not an official one. Other Wisconsin counties don't publish inspections in bulk."),
+    ("Do you rate the restaurants?", "No. We give no stars or grades, and no list here is sorted by anyone's ratings. Dane County places show the health department's own inspection result, in its words. In the web search, each place links to Apple Maps for its ratings, hours, photos and directions, live from Apple."),
+    ("Why do only Madison-area places have inspection results?", "Public Health Madison & Dane County publishes its inspections as open data, so Dane County places show the county's own result from their latest visit, a routine inspection or a re-inspection, in the county's words, with the date. Other Wisconsin counties don't publish inspections in bulk."),
     ("Does it track where I go?", "No. If you share your location, Near me uses it inside your browser to list the closest places first, and it never reaches us. Skip it and the guides, search and map work the same."),
     ("A place on your list closed, or one is missing. Who do I tell?", f"Send the name and town to {EMAIL}; we correct the list in the next update."),
     ("Is Wisconsin in the Eats Ranked app?", f"Yes. Eats Ranked for iPhone and iPad is one free app with the state guides inside, Wisconsin among them, and it is {APP_WHEN}. On any phone or computer, the web app at {CUSTOM_DOMAIN or DOMAIN}/explore/ has the same guides."),
@@ -1667,7 +1673,7 @@ body = f"""  <main id="main">
     <div class="cta-row"><a class="btn" href="/explore/">Search on the web</a><a class="btn btn-ghost" href="{APP_URL}" rel="noopener">About the Eats Ranked app</a></div>
   </section>
   </main>"""
-written.append(page("index.html", title, desc, body, [faq_ld]))
+written.append(page("index.html", title, desc, body, [faq_ld], lastmod=modified(SITE_LAUNCHED, INSPECTIONS_REV)))
 
 # ---------------------------------------------------------------- about
 cal = D.get("calibration", {})
@@ -1688,14 +1694,14 @@ body = f"""{nav}
     <h2>How a place gets on the lists</h2>
     <p>Every fish fry, supper club, custard stand and icon on the lists was looked up by hand in {HAND_CHECKED}. Each needed a 2025 or 2026 source, such as its own website or menu, a local news story or its Travel Wisconsin listing, and its street address was checked as well. The research keeps facts and a source link for each place, never review text or anyone's ratings, and a place it finds closed is taken off.</p>
     <p>Everything else among the {N_REST:,} comes from Overture Maps' open place data, Milwaukee's list of active food dealer and tavern licenses, and Public Health Madison &amp; Dane County's list of licensed establishments. Map listings stay in only where that source proved reliable: tested against the Milwaukee and Dane County license lists, its high-confidence listings turned out to be a licensed business {rate_txt} of the time. Each website link is fetched and checked, and one that no longer leads to the place's own site is dropped.</p>
-    <p>The letter grades on Dane County places are ours, set on a curve from the county's routine inspections since January 2023: a summary of its results, not an official grade. No other Wisconsin county publishes inspections in bulk, so places elsewhere have no grade. Star ratings, reviews, hours and photos are Apple Maps' own, a link away in the web search; {BRAND} keeps none of them and sorts by none of them.</p>
+    <p>The inspection results on Dane County places are Public Health Madison &amp; Dane County's own: the result of each place's latest visit, a routine inspection or a re-inspection, in the county's words, with its date. The counts beside it (inspections, re-inspections needed, violations and the rest) are of routine inspections alone, since January 2023. The county's file runs through {long_date(INS_THROUGH)}. We add no grade or score. No other Wisconsin county publishes inspections in bulk, so places elsewhere have no result. Star ratings, reviews, hours and photos are Apple Maps' own, a link away in the web search; {BRAND} keeps none of them and sorts by none of them.</p>
     <h2>Updates</h2>
     <p>The restaurant data in this build dates from {long_date(BUILD_DATE)}, and the hand checks from {HAND_CHECKED}. A new build follows when the research or the open data changes, and that's when corrections land. Restaurants open and close, so call ahead before a long drive.</p>
     <h2>Sources and licenses</h2>
     <ul>
       <li><b>Overture Maps Foundation</b> (<a href="https://overturemaps.org" rel="noopener">overturemaps.org</a>): restaurant listings and websites outside the Milwaukee and Dane County license lists, filtered and reformatted for {BRAND}. Data from Meta, Microsoft, DAC and BrightQuery, available under the <a href="/licenses/CDLA-Permissive-2.0.txt">Community Data License Agreement – Permissive 2.0</a>. Data from Foursquare, © Foursquare Labs, Inc., available under the <a href="/licenses/Apache-2.0.txt">Apache License 2.0</a>; see the notice below. Data from AllThePlaces, available under CC0 1.0.</li>
       <li><b>City of Milwaukee Open Data</b>: active food dealer and tavern licenses, modified for use here. The City of Milwaukee makes no warranty as to the data's accuracy, completeness or timeliness and does not endorse {BRAND}.</li>
-      <li><b>Public Health Madison &amp; Dane County</b>: licensed establishments and routine inspection results, modified for use here. Public Health Madison &amp; Dane County makes no warranty as to the data's accuracy, completeness or timeliness and does not endorse {BRAND}.</li>
+      <li><b>Public Health Madison &amp; Dane County</b>: licensed establishments and inspection results, modified for use here. Public Health Madison &amp; Dane County makes no warranty as to the data's accuracy, completeness or timeliness and does not endorse {BRAND}.</li>
       <li><b>Honors</b>: shown as plain facts, each checked by hand against its public announcement: James Beard Foundation awards, finalists, semifinalists and America's Classics, and the other honors listed with a place. James Beard Foundation and James Beard Award are trademarks of the James Beard Foundation.</li>
       <li><b>Maps</b>: county outlines © OpenStreetMap contributors and Overture Maps Foundation (ODbL). In the Eats Ranked app, maps, place cards and directions are by Apple Maps.</li>
     </ul>
@@ -1706,10 +1712,10 @@ body = f"""{nav}
   </section>
   </main>"""
 about_ld = {"@context": "https://schema.org", "@type": "AboutPage", "url": f"{DOMAIN}/about.html", "name": f"About {BRAND}",
-            "mainEntity": {"@id": PERSON_ID}, "isPartOf": {"@id": SITE_ID}, "dateModified": modified(PAGES_ADDED)}
+            "mainEntity": {"@id": PERSON_ID}, "isPartOf": {"@id": SITE_ID}, "dateModified": modified(PAGES_ADDED, INSPECTIONS_REV)}
 written.append(page("about.html", fit([f"About Wisconsin Eats: Who Makes It and Where the Data Comes From", "About Wisconsin Eats: Sources, Methods and Who Makes It"], 50, 60),
                     fit([f"Wisconsin Eats is an independent restaurant guide by {AUTHOR}. How the hand-checked fish fry and supper club lists are built, plus sources and licenses.", f"Wisconsin Eats is an independent restaurant guide by {AUTHOR}: how the hand-checked fish fry and supper club lists are built, and our sources."], 140, 160),
-                    body, [about_ld, bc], published=PAGES_ADDED))
+                    body, [about_ld, bc], published=PAGES_ADDED, lastmod=modified(PAGES_ADDED, INSPECTIONS_REV)))
 
 # ---------------------------------------------------------------- privacy and terms
 nav, bc = crumbs([("Home", "/"), ("Privacy policy", "/privacy.html")])
@@ -1754,8 +1760,8 @@ body = f"""{nav}
     <p>{BRAND} is a free guide to restaurants in Wisconsin, made by {AUTHOR}. It is provided as is, for personal use, without charge and without warranties of any kind.</p>
     <h2>Check before you go</h2>
     <p>Restaurants open, close, change their hours and change their menus. Fish fry days, fish, sides and founding years are what each place or a named source said when we checked in {HAND_CHECKED}. We work to keep the lists right, but we can't promise that any listing is current or complete. Call the restaurant before you make the trip.</p>
-    <h2>Inspection grades</h2>
-    <p>Grades in the Inspections guide are our own summary, graded on a curve from Public Health Madison &amp; Dane County's routine inspection records since January 2023. They are not official grades and are not a statement by the health department. For official records, see Public Health Madison &amp; Dane County.</p>
+    <h2>Inspection results</h2>
+    <p>The results in the Inspections guide are Public Health Madison &amp; Dane County's own, in its words: each is the result of a place's latest visit, a routine inspection or a re-inspection, on the date shown. The counts beside a result are our tally of the county's routine inspections since January 2023. We give no grade. {BRAND} is not the health department and doesn't speak for it. For official records, see Public Health Madison &amp; Dane County.</p>
     <h2>Other people's content</h2>
     <p>The web search and each place's page link to Apple Maps; the ratings, reviews, hours and photos there are Apple's and its providers', under Apple's terms. Restaurant names and trademarks belong to their owners. {BRAND} is not affiliated with any restaurant, team, chain or government agency.</p>
     <h2>Data sources and licenses</h2>
@@ -1776,7 +1782,7 @@ body = f"""{nav}
   </section>
   </main>"""
 written.append(page("terms.html", "Terms of Use: Wisconsin Eats Fish Fry & Restaurant Guide",
-                    fit(["The Wisconsin Eats terms of use: a free Wisconsin restaurant guide, provided as is. Check before you go, and see where each listing and grade comes from."], 140, 160),
+                    fit(["The Wisconsin Eats terms of use: a free Wisconsin restaurant guide, provided as is. Check before you go, and see where listings and inspections come from."], 140, 160),
                     body, [bc], lastmod=POLICY_UPDATED))
 
 body = f"""  <main id="main">

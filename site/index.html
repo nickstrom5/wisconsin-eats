@@ -178,9 +178,6 @@ details.weights summary::-webkit-details-marker{display:none}
 .badge.icon{background:var(--surface-3);color:var(--green)}
 .badge.sc{background:var(--gold-soft);color:var(--on-gold)}
 .badge.lo{background:none;border:1px dashed var(--rule-2);color:var(--muted);padding:1px 6px}
-.grade{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;font:800 15px/1 var(--display);color:#fff;vertical-align:-4px}
-.grade.sm{width:18px;height:18px;font-size:13px;vertical-align:-3px}
-.g-A{background:#12733A} .g-B{background:#4B7A1B} .g-C{background:#F2B01E;color:#2B1D00} .g-D{background:#E8804F;color:#2B1000} .g-F{background:#C1302F}
 .est{font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);border:1px solid var(--rule-2);border-radius:4px;padding:0 4px;margin-left:4px;vertical-align:1px;white-space:nowrap}
 .more{margin:14px auto 0;display:block;border:1px solid var(--rule-2);background:var(--surface);border-radius:10px;padding:10px 18px;font-weight:600;cursor:pointer}
 .empty{padding:40px 16px;text-align:center;color:var(--muted);background:var(--surface);border:1px dashed var(--rule-2);border-radius:12px;overflow-wrap:anywhere}
@@ -465,10 +462,6 @@ const B = [
   {id:"food", tab:"Food cost", top:"Biggest food bill", bottom:"Smallest food bill", metric:"food bill", val:r=>r.rev*r.food_cost/100, need:(r,d)=>r.rev!=null && (d==="top" || r.rev_src!=="model-low"), est:true,
    sub:d=>"Estimated yearly food purchases: estimated sales × the typical food-cost share for the cuisine (steak ~38%, supper club ~35%, pizza ~26%)." + (d==="bottom" ? " This end leaves out places with no review data. The sales model never goes below $100K a year, so the very bottom is mostly places at that floor." : ""),
    show:r=>[money(r.rev*r.food_cost/100), r.food_cost+"% food cost "+ESTTAG]},
-  {id:"clean", tab:"Inspections", top:"Cleanest (Dane County)", bottom:"Worst inspections (Dane County)", metric:"inspection score", val:r=>r.clean, need:r=>r.n_insp>=2,
-   tie:(a,b,d)=> d==="top" ? (b.n_insp-a.n_insp) : (b.n_reinsp-a.n_reinsp),
-   sub:"Dane County only: it's the one part of Wisconsin that publishes inspection results in bulk. Our 0–100 score from Public Health Madison & Dane County routine inspections since Jan 2023: visits that needed a re-inspection, violations per visit, foodborne-illness risk items, pests and suspensions. Letter grades are ours, not official, and graded on a curve.",
-   show:r=>[`<span class="grade g-${r.grade}">${r.grade}</span> ${r.clean}`, `${plural(r.n_reinsp,"re-inspection needed","re-inspections needed")} · ${plural(r.n_insp,"visit","visits")}`], dup:"grade"},
 ];
 const board = () => B.find(b => b.id === S.board) || B[0];
 
@@ -572,7 +565,6 @@ function rowHTML(r, i) {
   const bits = [];
   if (r.rating != null) bits.push(`<span class="${dup("rating")}">${stars(r.rating)} <i>(${revs(r)} in '21)</i></span>`);
   if (r.ff_n >= 3 && b.id !== "fishfry") bits.push(`<span>${r.ff_n} <i>fish fry mentions</i></span>`);
-  if (r.grade) bits.push(`<span class="${dup("grade")}" title="Our grade from Dane County inspection results, not an official grade"><span class="grade sm g-${r.grade}">${r.grade}</span> <i>our inspection grade</i></span>`);
   if (r.rev != null) bits.push(`<span class="${dup("sales")}">${money(r.rev)} <i>sales ${src(r)}</i></span>`);
   if (S.board !== "overall" && r.score != null) bits.push(`<span>${Math.round(r.score)} <i>WI Score</i></span>`);
   const meta = [r.city, r.cuisine, dollars(r.price) + (r.price_est ? " est." : "")].filter(Boolean).map(esc).join(" · ");
@@ -684,7 +676,6 @@ function emptyMessage() {
     return `No places match “${esc(S.q.trim())}” with your other filters. <button class="linkbtn" type="button" data-act="clearq">Clear the search</button> or <button class="linkbtn" type="button" data-act="reset">reset all filters</button>`;
   if (S.board === "overall" && !weightTotal) return `The WI Score recipe is empty. Turn up at least one ingredient, or <button class="linkbtn" type="button" data-act="resetW">reset the recipe</button>.`;
   const what = onlyQ ? "your search" : "your filters", undo = onlyQ ? `<button class="linkbtn" type="button" data-act="clearq">Clear the search</button>` : `<button class="linkbtn" type="button" data-act="reset">Reset the filters</button>`;
-  if (pool.length && board().id === "clean") return `${plural(pool.length, "place matches", "places match")} ${what}, but inspection results are only published for Dane County (Madison and its suburbs). ${f.length ? undo + " to see them." : ""}`;
   if (pool.length && !f.length) return `No place has the data this leaderboard needs yet. Try another leaderboard.`;
   if (pool.length) return `${plural(pool.length, "place matches", "places match")} ${what}, but none has the data this leaderboard needs. Try another leaderboard, or ${undo.replace(">Clear", ">clear").replace(">Reset", ">reset")}.`;
   return `Nothing matches these filters. <button class="linkbtn" type="button" data-act="reset">Reset filters</button>`;
@@ -973,11 +964,11 @@ function openDrawer(id, opener, random) {
   }[r.rev_src] || "";
   const honorsList = [...(x.jbf ? x.jbf.split(/;\s(?![^()]*\))/).map(v => "James Beard: " + v) : []), ...(x.honors ? x.honors.split(/;\s(?![^()]*\))/) : [])];
   const tagsTxt = TAGS.filter(([, , bit]) => r.tags & bit).map(([, l]) => l.replace(/s$/, "")).concat(r.tags & 16 ? ["Fish boil"] : []);
-  const insp = r.grade ? `<div class="dsec"><h3>Health inspections · Dane County, since Jan 2023</h3>
-      <div class="hero" style="margin:0 0 10px"><span class="grade g-${r.grade}" style="width:42px;height:42px;font-size:27px;border-radius:9px">${r.grade}</span><span class="lbl">Inspection score ${r.clean}/100<br>Our grade on a curve from Public Health Madison &amp; Dane County results, not an official grade</span></div>
+  const insp = r.result ? `<div class="dsec"><h3>Health inspections · Dane County, since Jan 2023</h3>
+      <p style="margin:0 0 8px"><b>${esc(r.result)}</b> · latest visit, ${r.again ? "a re-inspection" : "a routine inspection"} on ${esc(r.result_date)}</p>
+      <p class="note">Public Health Madison &amp; Dane County's own result, in the county's words. The counts are of routine inspections.</p>
       ${kv([["Routine inspections", fmtN(x.n_insp)], ["Needed a re-inspection", fmtN(x.n_reinsp)], ["Violations per visit", wait ?? x.viol_per ?? "—"], ["Foodborne-illness risk items per visit", wait ?? x.rf_per ?? "—"],
-        ["Visits with a pest item", wait ?? fmtN(x.n_pest ?? 0)], ["Repeat violations", wait ?? fmtN(x.n_repeat ?? 0)], x.n_susp ? ["Immediate suspensions", fmtN(x.n_susp)] : null,
-        x.last_date ? ["Last routine visit", `${esc(x.last_date)} · ${x.last_reinsp ? "re-inspection needed" : "no re-inspection needed"}`] : null])}
+        ["Visits with a pest item", wait ?? fmtN(x.n_pest ?? 0)], ["Repeat violations", wait ?? fmtN(x.n_repeat ?? 0)], x.n_susp ? ["Immediate suspensions", fmtN(x.n_susp)] : null])}
       ${DETAIL ? "" : `<p class="note">${detailFailed ? "Couldn't load the inspection breakdown. Check your connection and reopen this place." : "Loading the inspection breakdown…"}</p>`}</div>` : "";
   $("#drawer").innerHTML = `${dhead(esc(r.city || "Wisconsin"), random)}
     <h2 id="dname">${esc(r.name).replace(/([\/+.@])/g, "$1<wbr>")}</h2>
@@ -1175,7 +1166,7 @@ function methodCards() {
   const cols = [
     ["m", "Official records", [
       ["Milwaukee licenses", `City of Milwaukee active restaurant (“Food Dealer – Restaurant”), retail food and Class B tavern licenses, refreshed nightly. A listing that matches a license is marked confirmed, and licensed places the map data doesn't have are added from the list. Milwaukee doesn't publish inspection results in bulk.`],
-      ["Madison & Dane County", "Public Health Madison & Dane County's licensed establishments, routine inspections and violation sheets. The inspection score counts visits that needed a re-inspection, violations per visit, foodborne-illness risk items, pests and suspensions since Jan 2023. Places with few visits are pulled toward the county average. Letter grades are ours and graded on a curve (the same shares of A–F as the Chicago leaderboard), because Madison inspectors write up more items per visit than Chicago's."],
+      ["Madison & Dane County", "Public Health Madison & Dane County's licensed establishments, routine inspections and violation sheets. A place's panel shows the county's own result of its latest visit (a routine inspection or a re-inspection), in the county's words, and counts of its routine inspections since Jan 2023. There is no score or grade of our own."],
       ["The rest of the state", "Wisconsin's Department of Agriculture (DATCP) and most county health departments don't publish a bulk list of licensed restaurants or their inspections, only a one-at-a-time search. So outside Milwaukee and Dane County, every place comes from map listings."]]],
     ["s", "Map listings & 2021 snapshot", [
       ["Places statewide", `Overture Maps' open map listings (${esc(m.overture_release || "Sep 2026")} release, which merges Meta, Foursquare, chain store lists and other sources). We keep listings from Meta and from chains' own store lists, and drop Foursquare, BrightQuery and Microsoft listings: in Milwaukee and Dane County only ${dropRange} of those matched a licensed business. Anything Google already showed as closed in 2021 is dropped, unless it's on our hand-checked list. Every place shows how many sources confirm it.`],
@@ -1249,7 +1240,7 @@ function build(j) {
   }
   for (const [i, nn] of sp.sc || []) if (rows[i]) rows[i].sc_n = nn;
   for (const [i, s, f] of sp.hon || []) if (rows[i]) { rows[i].s_icon = s / 10; rows[i].hon = f; }
-  for (const [i, cl, g, ni, nr] of sp.insp || []) if (rows[i]) Object.assign(rows[i], {clean: cl, grade: g, n_insp: ni, n_reinsp: nr});
+  for (const [i, res, date, ni, nr, again] of sp.insp || []) if (rows[i]) Object.assign(rows[i], {result: res, result_date: date, n_insp: ni, n_reinsp: nr, again});
   pctRank(rows, r => r.bayes, "i_rating"); pctRank(rows, r => r.reviews, "i_pop"); pctRank(rows, r => r.value_raw, "i_value"); pctRank(rows, r => r.profit, "i_profit");
   const cnt = new Map(); for (const r of rows) if (r.city && !r.venue) cnt.set(r.city, (cnt.get(r.city) || 0) + 1);
   for (const r of rows) if (r.city && !cnt.has(r.city)) cnt.set(r.city, 0);

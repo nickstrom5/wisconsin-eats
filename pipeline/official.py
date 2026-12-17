@@ -138,12 +138,26 @@ def phmdc_violations():
     return v[v.GUIDE_TYPE.fillna("").str.contains(r"IONN 2017|GRP 2017")].copy()
 
 
+# the county's own result of a visit, in its sheet's words (InspecResultStatus); "Cancelled" is no visit
+RESULTS = ("No Reinspection Required", "Reinspection Required", "Immediate Suspension")
+# the types of visit (InspectionType) whose result a place shows: routine inspections, and re-inspections of every type ("First
+# Reinspection Chargeable"); not pre-inspections, which come before a license, nor the one HACCP inspection
+VISITS, NOT_VISITS = r"^Routine Inspection$|\bRe-?inspection\b", r"^Pre-?inspection$|^HACCP Inspection$"
+
+
 def inspection_record(ins, v, since="2023-01-01"):
-    """Per PHMDC license, routine food inspections since Jan 2023:
-    - a routine visit that ends "Reinspection Required" found violations serious enough to need a return visit (our "failed" visit);
-    - violations per visit from the inspection guide sheets; risk-factor items (IONN: the foodborne-illness interventions) count
-      separately, like Chicago's items 1-29; pest items; repeat violations; immediate suspensions.
-    The score mirrors Chicago's: 100 minus penalties, shrunk toward the county mean for places with few visits (done by the caller)."""
+    """Per PHMDC license with a routine food inspection since Jan 2023:
+    - the county's own result of the latest visit, routine or re-inspection, word for word, that visit's date and which of the two it
+      was. Not the latest routine visit's: 294 of the 344 places shown that it sent back or suspended had passed a re-inspection
+      since, 8 days later as a rule. There is no score or letter of ours since 2026-12-16: on our curve 6 of the 37 F places had needed no
+      re-inspection at their latest routine visit, and 79 A or B places had;
+    - counts of routine visits only: the visits, those that ended in a re-inspection or a suspension (InspecResultType "DENIED")
+      and whether the latest of them did, immediate suspensions, violations per visit from the inspection guide sheets,
+      risk-factor items (IONN: the foodborne-illness interventions) separately, visits with a pest item, repeat violations."""
+    new = ins.InspectionType[~ins.InspectionType.fillna("").str.contains(f"{VISITS}|{NOT_VISITS}", case=False)]
+    if len(new):   # a type left out unseen could be the re-inspection a place passed
+        raise SystemExit(f"Dane County: visit types this build doesn't know: {new.value_counts(dropna=False).head(5).to_dict()}: read "
+                         "the county's sheet, then add them to official.VISITS or NOT_VISITS")
     rec = ins[(ins.d >= since) & (ins.InspectionType == "Routine Inspection") & (ins.InspecResultStatus != "Cancelled")].copy()
     vv = v.groupby("InspectionNbr").agg(n_viol=("GUIDE_TYPE", "size"),
                                         n_rf=("GUIDE_TYPE", lambda s: s.str.contains("IONN").sum()),
@@ -153,16 +167,21 @@ def inspection_record(ins, v, since="2023-01-01"):
     for c in ("n_viol", "n_rf", "pest", "rep"):
         rec[c] = rec[c].fillna(0)
     rec["reinsp"] = (rec.InspecResultType == "DENIED").astype(int)
-    susp = ins[(ins.d >= since) & (ins.InspecResultStatus == "Immediate Suspension")].groupby("lic").size()
+    susp = rec[rec.InspecResultStatus == "Immediate Suspension"].groupby("lic").size()
     g = rec.groupby("lic")
     r = pd.DataFrame({"n_insp": g.size(), "n_reinsp": g.reinsp.sum(), "viol_per": g.n_viol.mean(), "rf_per": g.n_rf.mean(),
                       "n_pest": g.pest.sum(), "n_repeat": g.rep.sum()})
     last = rec.sort_values(["d", "InspectionNbr"], kind="stable").groupby("lic").tail(1).set_index("lic")   # two visits on one day: the later number
-    r["last_date"] = last.d.dt.strftime("%Y-%m-%d").reindex(r.index)
     r["last_reinsp"] = last.reinsp.reindex(r.index)
+    vis = ins[(ins.d >= since) & ins.InspectionType.str.contains(VISITS, case=False) & (ins.InspecResultStatus != "Cancelled")]
+    # two visits on one day: the later number, not the later time (a re-inspection can carry an earlier time than its routine visit)
+    late = vis.assign(day=vis.d.dt.normalize(), nbr=vis.InspectionNbr.astype(int)).sort_values(["day", "nbr"]).groupby("lic").tail(1).set_index("lic")
+    r["last_date"] = late.d.dt.strftime("%Y-%m-%d").reindex(r.index)
+    r["last_result"] = late.InspecResultStatus.reindex(r.index)
+    r["last_return"] = (late.InspectionType != "Routine Inspection").astype(int).reindex(r.index)
+    new = r.last_result[~r.last_result.isin(RESULTS)]
+    if len(new):   # a place shows the county's words, never a guess at them
+        raise SystemExit(f"Dane County: {len(new)} licenses' latest visit has a result this build doesn't know, "
+                         f"e.g. {new.head(3).to_dict()}: read the county's sheet, then add its words to official.RESULTS")
     r["n_susp"] = susp.reindex(r.index).fillna(0).astype(int)
-    rate = r.n_reinsp / r.n_insp
-    penalty = (40 * rate + 3 * r.viol_per.clip(upper=10) + 8 * r.rf_per.clip(upper=3) + 25 * r.n_pest / r.n_insp
-               + 8 * r.last_reinsp + 15 * (r.n_susp > 0))
-    r["clean"] = (100 - penalty).clip(0, 100).round(1)
     return r

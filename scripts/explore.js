@@ -26,6 +26,8 @@
   }
   const telHref = (ph) => { const t = String(ph || "").replace(/[^\d+]/g, ""); return t.replace(/\D/g, "").length >= 10 ? "tel:" + t : null; };
   const num = (x) => (Number.isFinite(+x) ? +x : null);
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const fmtDate = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s ?? "")); return m ? `${MONTHS[+m[2] - 1]} ${+m[3]}, ${m[1]}` : String(s ?? ""); };
 
   // ---------------------------------------------------------------- search (a port of WisconsinEats/Models/Search.swift)
   const typeSyn = { avenue: "ave", av: "ave", street: "st", boulevard: "blvd", road: "rd", drive: "dr", place: "pl", court: "ct",
@@ -95,14 +97,17 @@
     custard: { title: "Frozen Custard", sub: "Local custard stands, not the chains", inc: (p) => p.hc && p.g & CUSTARD && p.ch < 5, sorts: ["featured", "nearest", "oldest", "name"] },
     icons: { title: "Wisconsin Icons", sub: "James Beard honorees and long-running institutions", inc: (p) => p.ip != null, sorts: ["iconic", "oldest", "nearest"], ranked: true },
     oldest: { title: "Oldest Places", sub: "Verified founding years, oldest first", inc: (p) => p.f != null, sorts: ["oldest"], ranked: true },
-    inspections: { title: "Inspections", sub: "Dane County inspections, cleanest first. Grades are ours, on a curve, not official grades.", inc: (p) => p.in >= 2, sorts: ["cleanest"], ranked: true },
+    // the county's own result of the latest visit, routine or re-inspection, in its words: no grade, score or rank of ours (since 2026-12-16)
+    inspections: { title: "Inspections", sub: "Public Health Madison & Dane County's own results: each place's latest routine inspection or re-inspection, in the county's words, with no grade from us.", inc: (p) => p.res != null, sorts: ["recent", "nearest"] },
     all: { title: "All Restaurants", sub: "Restaurants, cafés, taverns and bakeries statewide", inc: () => true, sorts: ["name", "nearest"] },
     saved: { title: "Saved", sub: "Places you saved in this browser", inc: (p) => saved.has(p.id), sorts: ["name", "nearest"] },
   };
-  const SORT_LABEL = { featured: "Featured first", nearest: "Nearest", oldest: "Oldest first", name: "A to Z", iconic: "Most iconic", cleanest: "Cleanest" };
+  const SORT_LABEL = { featured: "Featured first", nearest: "Nearest", oldest: "Oldest first", name: "A to Z", iconic: "Most iconic", recent: "Latest first" };
+  const RES_CLS = { "No Reinspection Required": "ok", "Reinspection Required": "mid", "Immediate Suspension": "low" };   // the badge's colour
+  const resBadge = (w) => `<span class="ex-res ex-res-${own(RES_CLS, w) ? RES_CLS[w] : "x"}">${esc(w)}</span>`;
 
   // ---------------------------------------------------------------- state
-  let P = [], D = null, CAL = {}, TOWN_KEYS = new Map(), TOWN_KEYS_BY_LENGTH = [], CHECKED = "";
+  let P = [], D = null, CAL = {}, TOWN_KEYS = new Map(), TOWN_KEYS_BY_LENGTH = [], CHECKED = "", THROUGH = "";
   let here = null, shown = 100, current = [], view = "list", wired = false;
   const savedIds = store.get("saved", []);
   const saved = new Set(Array.isArray(savedIds) ? savedIds.filter((x) => typeof x === "string") : []);
@@ -140,7 +145,7 @@
     else if (o === "featured" || o === "nearest") out.sort((a, b) => (b.ip ?? -1) - (a.ip ?? -1) || (a.f ?? 9999) - (b.f ?? 9999) || byName(a, b));
     else if (o === "oldest") out.sort((a, b) => (a.f ?? 9999) - (b.f ?? 9999) || byName(a, b));
     else if (o === "iconic") out.sort((a, b) => (b.ip ?? -1) - (a.ip ?? -1) || byName(a, b));
-    else if (o === "cleanest") out.sort((a, b) => (b.sc ?? 50) - (a.sc ?? 50) || byName(a, b));
+    else if (o === "recent") out.sort((a, b) => String(b.ld || "").localeCompare(String(a.ld || "")) || byName(a, b));
     else out.sort(byName);
     if (q.tokens.length && !g.ranked) {       // name matches first when searching
       const named = out.filter((p) => nameMatches(p, q));
@@ -165,8 +170,9 @@
   }
 
   function metric(p, o) {
-    if (o === "nearest" && here && p.la != null) return [milesText(miles(here, p)), "away"];
-    if (o === "cleanest" && p.gr) return [`${p.gr} ${p.sc}`, "our grade"];
+    const away = o === "nearest" && here && p.la != null ? milesText(miles(here, p)) : "";
+    if (st.g === "inspections") return [p.res, fmtDate(p.ld) + (away && " · " + away)];   // the county's words in either order, as in the app
+    if (away) return [away, "away"];
     if (o === "iconic" && p.ip != null) return [String(Math.round(p.ip)), "iconic pts"];
     if (p.f && st.g !== "all") return [String(p.f), "since"];
     return null;
@@ -212,7 +218,7 @@
     ol.innerHTML = current.slice(0, shown).map((p, i) => {
       const m = metric(p, o);
       const rank = g.ranked ? `<span class="ex-rank${i < 3 ? " top" : ""}"><span class="vh">Rank </span>${i + 1}</span>` : "";
-      return `<li><button class="ex-row" data-i="${p.i}">${rank}<span class="ex-main"><b>${esc(p.n)}</b><span class="ex-town">${esc([p.c, p.cu].filter(Boolean).join(" · "))}</span><span class="ex-chips">${chips(p, 4)}</span></span>${m ? `<span class="ex-metric"><b>${esc(m[0])}</b><small>${m[1]}</small></span>` : ""}</button></li>`;
+      return `<li><button class="ex-row" data-i="${p.i}">${rank}<span class="ex-main"><b>${esc(p.n)}</b><span class="ex-town">${esc([p.c, p.cu].filter(Boolean).join(" · "))}</span><span class="ex-chips">${chips(p, 4)}</span></span>${m ? `<span class="ex-metric">${st.g === "inspections" ? resBadge(m[0]) : `<b>${esc(m[0])}</b>`}<small>${esc(m[1])}</small></span>` : ""}</button></li>`;
     }).join("");
     const left = current.length - shown;
     $("#ex-more").hidden = left <= 0;
@@ -293,11 +299,11 @@
     }
     if (d.in) {
       const i = d.in;
-      html += section("Health inspections · Dane County, since Jan 2023",
-        `<p class="ex-grade"><span class="ex-g ex-g-${esc(i.g)}">${esc(i.g)}</span> Score ${esc(i.sc ?? 0)}/100</p><p class="ex-fine">Our grade, on a curve, from Public Health Madison &amp; Dane County results. Not an official grade.</p>`
-        + kv("Routine inspections", i.n) + kv("Needed a re-inspection", i.re) + kv("Violations per visit", i.vp?.toFixed?.(1))
+      html += section("Health inspections · Dane County",
+        `<p class="ex-result">${resBadge(i.r)} ${i.ri === 1 ? "Re-inspection" : "Routine inspection"}, ${esc(fmtDate(i.ld))}</p><p class="ex-fine">Public Health Madison &amp; Dane County's own result at its latest visit here, in the county's words. We add no grade. County records through ${esc(fmtDate(THROUGH))}.</p>`
+        + `<p class="ex-fine">These counts are of routine inspections since January 2023:</p>` + kv("Routine inspections", i.n) + kv("Needed a re-inspection", i.re) + kv("Violations per visit", i.vp?.toFixed?.(1))
         + kv("Foodborne-illness risk items per visit", i.rf?.toFixed?.(1)) + kv("Visits with a pest item", i.pe) + kv("Repeat violations", i.rp)
-        + (i.su ? kv("Immediate suspensions", i.su) : "") + (i.ld ? kv("Last routine visit", i.ld + (i.lr === 1 ? " · re-inspection needed" : "")) : ""));
+        + (i.su ? kv("Immediate suspensions", i.su) : ""));
     }
     html += section("How we know it's here", kv("Listed as", TIER[p.t]) + (p.t === 2 ? kv("License list", JUR[p.j]) : "") + kv("License number", d.lic)
       + (p.ch >= 2 ? kv("Locations in Wisconsin", p.ch.toLocaleString()) : "") + `<p class="ex-fine">${esc(howWeKnow(p))}</p>`);
@@ -454,7 +460,7 @@
 
   async function load() {
     const d = await fetchJSON(`${BASE}/data/core.json`);
-    CAL = d.calibration || {}; SOURCES = d.sources || []; CHECKED = d.checked || "";
+    CAL = d.calibration || {}; SOURCES = d.sources || []; CHECKED = d.checked || ""; THROUGH = d.inspections_through || "";
     const C = d.cols, n = C.id.length, towns = new Map();
     P = new Array(n);
     TOWN_KEYS = new Map();
@@ -462,7 +468,7 @@
       const city = C.c[i] == null ? null : d.cities[C.c[i]], cu = d.cuisines[C.cu[i]], brand = C.b[i] == null ? null : d.brands[C.b[i]];
       const p = { i, id: C.id[i], n: C.n[i], c: city, cu, t: C.t[i], s: C.s[i], a: C.a[i], z: C.z[i], la: C.la[i], lo: C.lo[i],
         ch: C.ch[i] || 1, g: C.g[i] || 0, hc: C.hc[i] === 1, ip: C.ip[i], f: C.f[i], fish: C.fish[i], h: C.h[i] || 0,
-        j: C.j[i], gr: C.gr[i], sc: C.sc[i], in: C.in[i] || 0, v: C.v[i] === 1 };
+        j: C.j[i], res: C.ir[i] == null ? null : d.results[C.ir[i]], ld: C.ld[i], v: C.v[i] === 1 };
       p.search = " " + normalize([p.n, city, p.z, cu, brand, p.fish].filter(Boolean).join(" ")) + " " + normAddr(p.a || "") + " ";
       p.nameText = " " + normalize([p.n, brand].filter(Boolean).join(" ")) + " ";
       P[i] = p;
